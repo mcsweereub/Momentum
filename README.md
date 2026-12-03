@@ -1,0 +1,157 @@
+# Momentum
+
+A habit tracker for anything you want to do more of, or less of. You log in the app or just tell
+Claude Code what you did, and Momentum shows your streaks and how consistent you've been over time.
+
+- **Tracks many kinds of thing**: done / not done (floss, journal), counts (glasses of water, coffees),
+  amounts with a unit (km run, pages, kg), durations (meditation, sleep, screen time) and ratings
+  (mood, energy, 1-10).
+- **Targets that fit the habit**: *at least* or *at most*, per day, week or month ("8 glasses a day",
+  "gym 3 times a week", "no more than 14 drinks a week"), or no target at all (weight, mood).
+  Daily habits can be due only on some weekdays; the other days are days off and don't break a streak.
+- **Charts**: streaks, a rolling consistency line, values against the target, calendar heatmaps, and a
+  Progress page across every habit. Every chart has a table view.
+- **Dictation through Claude Code**: "log 3 glasses of water, a 5k run and mood 7" and Claude logs it
+  through the `momentum` CLI. The app picks the change up within a few seconds.
+
+It runs as a standalone Windows app and plugs into the hub as a tab, using the same hub contract as
+[Finigan](../Finigan), [Dealer](../Dealer) and [TheInformantGUI](../TheInformantGUI).
+
+```
+src/momentum/
+  store.py        SQLite: habits, entries, settings; a revision counter bumped by triggers on any change
+  habits.py       kinds, checking habits and values, matching spoken names, log() = the one write path
+  dates.py        periods (day/week/month), week start, and day words ("yesterday", "last monday")
+  analytics.py    evaluate(): day values + a state per period -> streaks, consistency, rolling trend;
+                  card (Today), habit_stats (a habit's page), progress (all habits)
+  templates.py    ready-made habits (with aliases for dictation)
+  demo.py         five months of labelled demo data, logged through habits.log
+  cli.py          `momentum`: log / batch / habits / today / summary / entries / undo / delete /
+                  add-habit / edit-habit / templates / install-skill
+  skill.md        the Claude Code skill `momentum install-skill` writes to ~/.claude/skills/momentum
+  api/app.py      FastAPI; api/serve.py = `momentum-api --port N` (what the hub starts)
+  desktop.py      `momentum-gui`: API on a free port + token, native pywebview window
+  hubcontract.py  backend contract helper (copy of TheInformantGUI's; moves to hub-kit later)
+ui/               React + Vite: dist/ (standalone) and dist-module/ (hub module, React external)
+  src/charts/     LineChart, ColumnChart (with target lines), Heatmap, StatTile/Sparkline, ChartCard
+  src/views/      Today, Progress, Habit (one habit's page), Habits (manage), History, Settings
+  src/module.tsx  hub export: <MomentumModule apiBase token themePackage navigate initialView/> + manifest
+manifest.json     hub contract: how to start the backend and where the module / iframe UI is
+```
+
+## Run
+
+You need [uv](https://docs.astral.sh/uv/) and Node.js 20+.
+
+```powershell
+uv sync
+cd ui; npm install; npm run build; cd ..
+uv run momentum-gui                  # the desktop app
+uv run momentum install-skill        # once: lets Claude Code log habits for you
+```
+
+On first run, add habits (pick from ready-made ones or make your own), or choose **Look around with
+demo data** to try every view with made-up habits (clearly labelled, removable in one click).
+
+Development (live reload):
+```powershell
+uv run momentum-api --dev            # port 8768; prints a link with a fresh session token
+cd ui; npm run dev                   # then open that link (http://localhost:5173/#token=...)
+```
+
+Tests: `uv run pytest`. Lint: `uv run ruff check src tests`.
+
+## Logging by talking to Claude Code
+
+`uv run momentum install-skill` writes a Claude Code skill to `~/.claude/skills/momentum/SKILL.md`.
+After that, in any Claude Code session (typed or dictated):
+
+- *"Log 3 glasses of water, a 5k run, 10 minutes of meditation and mood 7."*
+- *"I went to the gym yesterday. Leg day."*
+- *"Actually I've had 6 glasses today, not 8."* (Claude replaces the day's total)
+- *"Undo that."*
+- *"Start tracking piano, 20 minutes a day."* (Claude asks first unless you clearly asked for a new habit)
+- *"How consistent have I been this month?"* / *"What's left today?"*
+
+Claude lists your habits, turns what you said into one `momentum log` command, and replies with the
+progress lines it prints. Entries it makes show as **Claude** in the app. If any item can't be logged
+(an unknown habit, a rating out of range), nothing is logged and Claude asks.
+
+The same commands work in a terminal:
+
+```powershell
+uv run momentum habits                           # names, units, targets, aliases, today's progress
+uv run momentum log water=3 running=5.2 meditation=10m mood=7
+uv run momentum log exercise --date yesterday --note "legs"
+uv run momentum log water 6 --set                # replace today's total
+uv run momentum today; uv run momentum summary --days 30
+uv run momentum entries --days 3; uv run momentum undo; uv run momentum delete 123
+uv run momentum add-habit Piano --kind duration --target 20m --alias guitar
+uv run momentum templates                        # ready-made habits
+```
+
+Dates: `today` (default), `yesterday`, a weekday (`monday` = the most recent one), `last monday`,
+`3 days ago`, `2026-12-01` or `1/12` (day/month). Durations: `45`, `45m`, `1h30`, `1.5h`, `1:30`.
+Units after a number are ignored (`5km`, `10,000 steps`).
+
+## How progress is worked out
+
+Every view (Today, a habit's page, Progress, and the CLI's summary) uses one calculation,
+`analytics.evaluate()`:
+
+- **A day's value** combines that day's entries by the habit's setting: added up (default), the latest
+  (weight), the highest (a step count logged twice) or the average (ratings). A done/not-done habit is
+  done at most once a day.
+- **A period's value** (for weekly and monthly targets): the total of its days, or for a done/not-done
+  habit, how many days it was done. For measures it's the average / latest / highest.
+- **Each period gets a state**: *met*, *missed*, *pending* (the current day/week, still open), *day off*,
+  or *no data* (a mood not rated: neither met nor missed). Nothing logged on an added-up habit counts as 0,
+  so an *at most* habit (coffee) is met on a day with nothing logged. An *at most* habit that's already
+  over its limit today is missed straight away. A first, partial week or month only counts if it was met.
+  Without a target, a period counts as met when you logged something.
+- **Streak** = consecutive met periods (days off, no-data days and the open period are skipped; a miss
+  ends it). **Consistency** = met ÷ (met + missed). **Consistency over time** is the same over a rolling
+  window: the last 28 days, 8 weeks or 6 months at each point.
+- Logging something before a habit's start date moves the start back, so backfilling works.
+
+## The views, and why these charts
+
+| View | Chart | Why |
+|---|---|---|
+| Today | one row per habit with its own control: done toggle, − / + stepper, add box, 1-10 buttons | Logging is one click; the progress line says where you are in words. |
+| | last 7 results as small squares (✓ met, empty missed, dashed open, dot day off) | Recent consistency without a chart, and it reads without colour. |
+| Habit | stat tiles: streak, % of targets met, average, best day (or latest, for measures) | The headline numbers first. |
+| | totals: a column per day (per week beyond 92 days), met in colour, missed in grey, target as a dashed line | Days against the target. |
+| | measures (weight, mood): the day's value and a 7-day average as lines, on an axis fitted to the values | Change in a level, which columns from zero would flatten. |
+| | rolling consistency line with an 80% reference | Whether the habit is getting steadier. |
+| | calendar: filled = met, outlined = missed, dot = day off (or shaded by amount when that's the point) | Streaks and weekday patterns. |
+| Progress | weekly share of all targets met, as a line | Overall consistency over time. |
+| | calendar shaded by the share of daily targets met | Good and bad days at a glance. |
+| | habits ranked by consistency, each with a sparkline, its last 14 results and its streak | Comparing habits: the longest bar wins. |
+
+Each habit keeps one colour everywhere (picked when it's created, changeable). The palette is
+Finigan's, checked with the dataviz validator in light and dark mode. Status always comes with a symbol
+or a word (✓ / ✗, "target met"), not colour alone.
+
+## Hub contract (v1)
+
+The same contract as Finigan and TheInformantGUI (`hubcontract.py` is a verbatim copy). The backend:
+- listens on `127.0.0.1:{port}` and answers `GET /health` without a token;
+- requires the session token on everything else, as the `X-Hub-Token` header only (never `?token=`).
+  It's never optional: `momentum-api` started by hand without `HUB_TOKEN` makes one and prints a link;
+- refuses non-loopback `Host` headers;
+- allows cross-origin calls and framing only from `HUB_ORIGIN` (the hub; `--dev` adds the Vite dev
+  server). With none, it's same-origin only;
+- sends security headers: a self-only CSP, nosniff, no referrer, `no-store` on `/api`. `/docs` only
+  with `--dev`.
+
+The UI is either the ES module `MomentumModule` or the iframe page at `/#token={token}`.
+`initialView` can be `today`, `progress`, `habits`, `history`, `settings` or `habit:<id>`.
+
+The CLI doesn't go through the API: it opens the same SQLite file (WAL mode, busy timeout), so it
+works whether or not the app is running. The UI polls `/api/status` every 4 seconds and reloads when
+the revision changes, showing a notice when the change came from Claude or the CLI.
+
+The desktop app (`momentum-gui`) uses a stable port, 47619 (`MOMENTUM_GUI_PORT`).
+Data lives in `.momentum_data/momentum.sqlite3` (`MOMENTUM_DATA_DIR`).
+# Momentum
