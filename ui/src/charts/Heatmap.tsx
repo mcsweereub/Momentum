@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { ChartTip, useWidth } from "./hooks";
+import { tint } from "./colors";
 
 const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -10,7 +11,7 @@ export interface HeatDay {
   date: string;
   /** Intensity: a value (amounts) or a share 0..100 (overall completion). null = nothing. */
   value: number | null;
-  /** met | missed | pending | rest | none | before | null */
+  /** met | partial | missed | pending | rest | none | before | null */
   state?: string | null;
 }
 
@@ -46,6 +47,7 @@ export function Heatmap({
   const [hover, setHover] = useState<{ d: HeatDay; x: number; y: number } | null>(null);
   if (!days.length) return null;
   const byDate = new Map(days.map((d) => [d.date, d]));
+  const anyPartial = days.some((d) => d.state === "partial");
   const start = new Date(days[0].date + "T00:00:00");
   const end = new Date(days[days.length - 1].date + "T00:00:00");
   const first = new Date(start);
@@ -98,6 +100,7 @@ export function Heatmap({
             if (st === "rest")
               return <circle key={c.key} cx={x + cell / 2} cy={y + cell / 2} r={1.6} style={{ fill: "var(--mom-muted-mark)" }} onPointerEnter={enter} className="mom-heat-cell" />;
             const met = st === "met" || (st == null && (d.value ?? 0) > 0);
+            const partly = st === "partial";
             const missed = st === "missed";
             return (
               <rect
@@ -108,8 +111,8 @@ export function Heatmap({
                 height={cell - 1}
                 rx={2.5}
                 style={{
-                  fill: met ? color : st === "pending" && (d.value ?? 0) > 0 ? fill(0) : "var(--mom-empty-cell)",
-                  stroke: missed ? "var(--mom-line-strong)" : st === "pending" ? color : "none",
+                  fill: met ? color : partly ? tint(color) : st === "pending" && (d.value ?? 0) > 0 ? fill(0) : "var(--mom-empty-cell)",
+                  stroke: missed ? "var(--mom-line-strong)" : st === "pending" ? color : partly ? color : "none",
                 }}
                 strokeWidth={1}
                 strokeDasharray={st === "pending" ? "2 2" : undefined}
@@ -138,6 +141,11 @@ export function Heatmap({
         {mode === "state" ? (
           <>
             <span className="mom-heat-swatch" style={{ background: color }} /> <span className="mom-muted">{logged ? "logged" : "met"}</span>
+            {anyPartial && (
+              <>
+                <span className="mom-heat-swatch" style={{ background: tint(color), border: `1px solid ${color}` }} /> <span className="mom-muted">partly met</span>
+              </>
+            )}
             <span className="mom-heat-swatch mom-heat-missed" /> <span className="mom-muted">{logged ? "not logged" : "missed"}</span>
             <span className="mom-heat-dot" /> <span className="mom-muted">day off</span>
             <span className="mom-heat-swatch mom-heat-pending" style={{ borderColor: color }} /> <span className="mom-muted">today, open</span>

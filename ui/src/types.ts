@@ -1,11 +1,11 @@
 // Shapes the backend returns (src/momentum/api/app.py, analytics.py).
 
-export type Kind = "check" | "count" | "amount" | "duration" | "scale";
+export type Kind = "check" | "count" | "amount" | "duration" | "scale" | "time";
 export type Aggregate = "sum" | "avg" | "last" | "max";
 export type Goal = "at_least" | "at_most" | "none";
 export type Period = "day" | "week" | "month";
 export type Source = "app" | "claude" | "cli" | "demo";
-export type State = "met" | "missed" | "pending" | "rest" | "none" | "before";
+export type State = "met" | "partial" | "missed" | "pending" | "rest" | "none" | "before";
 
 export interface Habit {
   id: number;
@@ -15,6 +15,8 @@ export interface Habit {
   aggregate: Aggregate;
   goal: Goal;
   target: number | null;
+  partial: number | null;
+  partial_label: string;
   period: Period;
   days: number;
   scale_max: number;
@@ -39,6 +41,8 @@ export interface PeriodRow {
   state: State;
   days_logged: number;
   rolling?: number | null;
+  x?: number | null;
+  margin?: number | null;
 }
 
 export interface Entry {
@@ -68,6 +72,7 @@ export interface Card {
   due: boolean;
   period: PeriodRow | null;
   progress_words: string;
+  how_well: string;
   remaining: number | null;
   streak: number;
   best_streak: number;
@@ -81,6 +86,7 @@ export interface Card {
 export interface Consistency {
   pct: number | null;
   met: number;
+  partial: number;
   missed: number;
 }
 
@@ -90,6 +96,7 @@ export interface TodayData {
   habits: Card[];
   due: number;
   done: number;
+  partial: number;
 }
 
 export interface HabitStats {
@@ -97,7 +104,8 @@ export interface HabitStats {
   target_words: string;
   range: { from: string; to: string };
   started: string;
-  days: { date: string; value: number | null; state: State | null }[];
+  days: { date: string; value: number | null; x?: number | null; margin?: number | null; state: State | null }[];
+  partial_x?: number | null;
   periods: PeriodRow[];
   rolling_window: number;
   streak: { current: number; best: number; unit: string };
@@ -111,19 +119,22 @@ export interface HabitStats {
     days: number;
     entries: number;
     best_day: { date: string; value: number } | null;
+    margin?: number | null;
+    margin_words?: string;
   };
 }
 
 export interface ProgressRow extends Card {
   consistency: Consistency;
   trend: { start: string; label: string; pct: number | null }[];
+  margin_words?: string;
 }
 
 export interface ProgressData {
   range: { from: string; to: string };
   consistency: Consistency;
-  weeks: { start: string; label: string; met: number; missed: number; pct: number | null }[];
-  days: Record<string, { met: number; due: number; pct: number }>;
+  weeks: { start: string; label: string; met: number; partial: number; missed: number; pct: number | null }[];
+  days: Record<string, { met: number; partial: number; due: number; pct: number }>;
   habits: ProgressRow[];
   entries: number;
 }

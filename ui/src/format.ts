@@ -1,22 +1,43 @@
 // Words and numbers, matching the backend's habits.fmt_value so the app and the CLI say the same thing.
-import { fmtMinutes } from "./charts/scale";
+import { fmtClock, fmtMinutes } from "./charts/scale";
+export { fmtClock };
 import type { Habit, Kind } from "./types";
 
 const NUM = new Intl.NumberFormat("en-GB", { maximumFractionDigits: 2 });
 const NUM1 = new Intl.NumberFormat("en-GB", { maximumFractionDigits: 1 });
 
-export const fmtNumber = (v: number) => NUM.format(v);
+const NUM0 = new Intl.NumberFormat("en-GB", { maximumFractionDigits: 0 });
+
+/** 1,986 (whole from 1,000), 152.4 (one place from 100), 72.45. Mirrors habits.fmt_number. */
+export const fmtNumber = (v: number) => (Math.abs(v) >= 1000 ? NUM0 : Math.abs(v) >= 100 ? NUM1 : NUM).format(v);
 
 export function fmtValue(h: Pick<Habit, "kind" | "unit" | "scale_max">, v: number | null | undefined, unit = true): string {
   if (v == null) return "–";
   if (h.kind === "duration") return fmtMinutes(v);
   if (h.kind === "check") return v ? "done" : "not done";
   if (h.kind === "scale") return `${NUM1.format(v)}/${h.scale_max}`;
-  return NUM.format(v) + (unit && h.unit ? ` ${h.unit}` : "");
+  if (h.kind === "time") return fmtClock(v);
+  return fmtNumber(v) + (unit && h.unit ? ` ${h.unit}` : "");
 }
 
 /** The axis unit a habit's values use. */
-export const unitOf = (k: Kind) => (k === "duration" ? "minutes" : "number") as "minutes" | "number";
+export const unitOf = (k: Kind) => (k === "duration" ? "minutes" : k === "time" ? "clock" : "number") as "minutes" | "number" | "clock";
+
+/** "23:30", "2330", "11:30pm", "12am", "7" -> minutes after midnight (null if unreadable). Mirrors habits.parse_clock. */
+export function parseClock(text: string): number | null {
+  const s = text.trim().toLowerCase().replace(/\s+/g, "");
+  const m = s.match(/^(\d{1,2})(?:[:.]?(\d{2}))?(am|pm)?$/);
+  if (!m) return null;
+  let h = +m[1];
+  const min = m[2] ? +m[2] : 0;
+  if (min > 59) return null;
+  if (m[3]) {
+    if (h < 1 || h > 12) return null;
+    h = (h % 12) + (m[3] === "pm" ? 12 : 0);
+  } else if (h === 24 && min === 0) h = 0;
+  else if (h > 23) return null;
+  return h * 60 + min;
+}
 
 /** '45', '45m', '1h30', '1h 30m', '1.5h', '1:30' -> minutes (null if unreadable). */
 export function parseDuration(text: string): number | null {
@@ -35,6 +56,7 @@ export function parseDuration(text: string): number | null {
 /** A typed value in the habit's terms, or null. */
 export function parseInput(h: Pick<Habit, "kind">, text: string): number | null {
   if (h.kind === "duration") return parseDuration(text);
+  if (h.kind === "time") return parseClock(text);
   const n = Number(text.replace(/,(?=\d{3}\b)/g, "").replace(",", ".").replace(/[^\d.-]/g, ""));
   return text.trim() && Number.isFinite(n) ? n : null;
 }
@@ -69,3 +91,16 @@ export function timeAgo(isoStamp: string): string {
 }
 
 export const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+/** How far a value beat (+) or missed (−) the target, in words. Mirrors habits.margin_words. */
+export function marginWords(h: Pick<Habit, "kind" | "unit" | "scale_max" | "goal" | "target">, m: number | null | undefined): string {
+  if (m == null || h.target == null || h.goal === "none") return "";
+  if (Math.abs(m) < 1e-9) return h.kind === "time" ? "right on time" : "right on target";
+  const good = m > 0;
+  const size = Math.abs(m) >= 10 ? Math.round(Math.abs(m)) : Math.round(Math.abs(m) * 10) / 10;
+  if (!size) return h.kind === "time" ? "right on time" : "right on target";
+  if (h.kind === "time") return `${fmtMinutes(size)} ${(h.goal === "at_most" ? good : !good) ? "early" : "late"}`;
+  const amount =
+    h.kind === "check" ? plural(size, "time") : h.kind === "scale" ? `${NUM1.format(size)} point${size === 1 ? "" : "s"}` : fmtValue(h, size);
+  return h.goal === "at_most" ? `${amount} ${good ? "under" : "over"}` : `${amount} ${good ? "over" : "short"}`;
+}

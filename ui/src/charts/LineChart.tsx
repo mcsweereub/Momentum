@@ -1,6 +1,6 @@
 import { useState, type KeyboardEvent } from "react";
 import { ChartTip, useWidth } from "./hooks";
-import { axisFormatter, compact, niceTicks, textWidth, type Unit } from "./scale";
+import { axisFormatter, clockTicks, compact, niceTicks, textWidth, type Unit } from "./scale";
 
 export interface LineSeries {
   id: string;
@@ -71,7 +71,7 @@ export function LineChart({
     lo = Math.min(lo, 0);
     hi = Math.max(hi, 0);
   }
-  const ticks = niceTicks(lo, hi, height >= 220 ? 5 : 3);
+  const ticks = (unit === "clock" ? clockTicks : niceTicks)(lo, hi, height >= 220 ? 5 : 3);
   const fmtAxis = axisFormatter(ticks, unit);
   const y0 = ticks[0];
   const y1 = ticks[ticks.length - 1];

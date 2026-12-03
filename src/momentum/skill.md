@@ -28,9 +28,14 @@ show as "Claude" in the app.
      conversion would be a guess (a litre of water for a habit counted in glasses), ask.
    - *duration*: `meditation=10m`, `sleep=7h30`, `practice=1.5h`.
    - *scale* (a rating): `mood=7` within the habit's range (usually 1-10).
+   - *time* (a time of day): `bedtime=23:40`, `bedtime=00:30`, `"wake up=6:45"` (11:40pm works too).
+     One per day: logging it again replaces it.
 3. **Dates**: today is the default. Use `--date yesterday`, a weekday (`--date monday` is the most
    recent Monday), `--date "3 days ago"` or `--date 2026-12-01`. Items on different days need
-   separate commands. Sleep goes on the date they woke up.
+   separate commands. Sleep goes on the date they woke up. A **bedtime goes on the date the evening
+   started**, even after midnight: "went to bed at 12:40 last night", said on Thursday morning, is
+   `bedtime=00:40 --date yesterday` (Wednesday). "Last night" said in the evening of the same day
+   means today.
 4. **Log everything for one day in one command** (quote items that have spaces):
    ```
    M log water=3 running=5.2 meditation=10m mood=7 "fruit & veg=2"
@@ -44,7 +49,8 @@ show as "Claude" in the app.
 6. **Something that isn't a habit yet**: don't create a habit without asking. Say it isn't
    tracked, propose the `add-habit` command you'd run (see below), and log once they agree. Only if
    the user asked outright to start tracking it, create it straight away.
-7. **Reply briefly**: give the confirmation lines the CLI printed (what was logged and the progress),
+7. **Reply briefly**: give the confirmation lines the CLI printed (what was logged, the progress, and how
+   well: "target met, 20m early", "partly met: under maintenance, 300 kcal over", "700 kcal over"),
    and mention a met target or a streak if there is one. Don't print the whole habit list.
 
 **Mistakes**: `M undo` removes the last entry you logged. `M entries --days 3` lists recent entries
@@ -63,7 +69,9 @@ Answer from the output in plain words: streaks, % of targets met, what's still t
 `M templates` lists ready-made habits. Kinds: `check`, `count`, `amount` (with `--unit`),
 `duration` (minutes; targets like `20m` or `1h30`), `scale` (ratings 1-10). A target is per
 `--per day|week|month`: `--target N` means at least N, `--at-most N` means no more than N, and
-`--no-target` just tracks. `--agg last` keeps the latest value of the day (weight); `--agg max` keeps
+`--no-target` just tracks. `time` habits take clock times: `--target 23:30` means "by 23:30".
+`--partial X --partial-label "..."` adds a looser second threshold that counts as *partly met* (half
+marks for consistency; it neither extends nor breaks a streak). `--agg last` keeps the latest value of the day (weight); `--agg max` keeps
 the highest (a step count logged more than once).
 
 ```
@@ -73,6 +81,9 @@ M add-habit Piano --kind duration --target 20m --category Growth
 M add-habit Coffee --kind count --unit cups --at-most 2
 M add-habit Weight --kind amount --unit kg --agg last --no-target --per week
 M add-habit Mood --kind scale --no-target
+M add-habit Bedtime --template bedtime      (by 00:00; within 30 min = partly met)
+M add-habit Bedtime --kind time --target 23:30 --partial 00:00 --partial-label "within 30 min"
+M add-habit Calories --kind amount --unit kcal --at-most 2000 --partial 2500 --partial-label "under maintenance"
 M add-habit Stretch --kind check --days-due weekdays
 M edit-habit gym --target 4          (also: --name, --alias, --remove-alias, --archive, --unarchive)
 ```

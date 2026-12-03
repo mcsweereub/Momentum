@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { tint } from "./charts";
 import { addDays } from "./format";
 import type { Source, State } from "./types";
 
@@ -72,6 +73,7 @@ export function SourceBadge({ source }: { source: Source }) {
 
 const STATE_WORDS: Record<State, [string, string]> = {
   met: ["✓", "target met"],
+  partial: ["~", "partly met"],
   missed: ["✗", "missed"],
   pending: ["…", "in progress"],
   rest: ["–", "day off"],
@@ -84,8 +86,8 @@ export function StateDots({ recent, color }: { recent: { label: string; state: S
   return (
     <span className="mom-dots" aria-label={recent.map((r) => `${r.label}: ${STATE_WORDS[r.state][1]}`).join(", ")}>
       {recent.map((r, i) => (
-        <span key={i} className={`mom-dot-st st-${r.state}`} style={r.state === "met" ? { background: color, borderColor: color } : r.state === "pending" ? { borderColor: color } : undefined} title={`${r.label}: ${STATE_WORDS[r.state][1]}`}>
-          {r.state === "met" ? "✓" : ""}
+        <span key={i} className={`mom-dot-st st-${r.state}`} style={r.state === "met" ? { background: color, borderColor: color } : r.state === "partial" ? { background: tint(color), borderColor: color } : r.state === "pending" ? { borderColor: color } : undefined} title={`${r.label}: ${STATE_WORDS[r.state][1]}`}>
+          {r.state === "met" ? "✓" : r.state === "partial" ? "~" : ""}
         </span>
       ))}
     </span>

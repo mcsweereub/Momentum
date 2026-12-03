@@ -1,9 +1,16 @@
 import { useState } from "react";
 import type { Shell } from "../App";
 import { useApi, useLoad } from "../api";
-import { ChartCard, ColumnChart, DataTable, FG, Heatmap, LineChart, MUTED, StatTile, compact, slot, type HeatDay } from "../charts";
-import { addDays, fmtValue, longDate, parseIso, plural, shortDate, unitOf } from "../format";
-import type { HabitStats } from "../types";
+import { ChartCard, ColumnChart, DataTable, FG, Heatmap, LineChart, MUTED, StatTile, compact, slot, tint, type HeatDay } from "../charts";
+import { addDays, fmtValue, longDate, marginWords, parseIso, plural, shortDate, unitOf } from "../format";
+import type { Habit, HabitStats, State } from "../types";
+
+/** Habits graded by how well, not just met or missed: times of day and those with a "partly met" threshold. */
+const graded = (h: Habit) => h.goal !== "none" && h.target != null && (h.kind === "time" || h.partial != null);
+/** The value on the chart axis: times wrap around the target (00:45 plots after 23:40). */
+const axisValue = (h: Habit, d: { value: number | null; x?: number | null }) => (h.kind === "time" ? (d.x ?? null) : d.value);
+/** Columns: the habit colour when met, lighter when partly met, grey otherwise. */
+const stateFill = (h: Habit, st: State | null, color: string) => (st === "met" || h.goal === "none" ? color : st === "partial" ? tint(color) : MUTED);
 import { ErrorNote, PageHead, RangePicker, SourceBadge, rangeFrom, stateWord, type RangeKey } from "../ui";
 import { HabitForm } from "./HabitsView";
 
@@ -60,14 +67,20 @@ export function HabitView({ shell, habitId }: { shell: Shell; habitId: number })
         <StatTile
           label={h.goal === "none" ? "Logged" : "Target met"}
           value={cons.pct == null ? "–" : `${Math.round(cons.pct)}%`}
-          note={cons.met + cons.missed ? `${cons.met} of ${plural(cons.met + cons.missed, data.streak.unit)} in this period` : "no finished periods yet"}
+          note={
+            cons.met + cons.partial + cons.missed
+              ? `${cons.met}${cons.partial ? ` (+${cons.partial} partly)` : ""} of ${plural(cons.met + cons.partial + cons.missed, data.streak.unit)}${cons.partial ? ", partly counts half" : " in this period"}`
+              : "no finished periods yet"
+          }
         />
         <StatTile
           label={summed && h.kind !== "check" ? "Average a day" : h.kind === "check" ? "Days done" : "Average"}
           value={h.kind === "check" ? String(s.logged_days) : fmtValue(h, s.per_day)}
           note={h.kind === "check" ? `of ${plural(s.days, "day")}` : summed && s.total != null ? `${fmtValue(h, s.total)} in total` : `${plural(s.logged_days, "day")} logged`}
         />
-        {summed || h.kind === "check" ? (
+        {graded(h) ? (
+          <StatTile label="On average" value={s.margin_words || "–"} note={s.margin_words ? `against ${h.kind === "time" ? "the" : "your"} target, finished ${data.streak.unit}s` : "no finished periods yet"} />
+        ) : summed || h.kind === "check" ? (
           <StatTile
             label={h.kind === "check" ? "Entries" : "Best day"}
             value={h.kind === "check" ? String(s.entries) : s.best_day ? fmtValue(h, s.best_day.value) : "–"}
@@ -85,7 +98,7 @@ export function HabitView({ shell, habitId }: { shell: Shell; habitId: number })
         title="Calendar"
         caption={
           !heatByValue && daily && h.goal !== "none"
-            ? "Each square is a day: filled when the target was met, outlined when it was missed, a dot on days off."
+            ? `Each square is a day: filled when the target was met${h.partial != null ? ", lighter when partly met" : ""}, outlined when it was missed, a dot on days off.`
             : heatByValue
               ? `Each square is a day; darker = more${h.unit ? ` ${h.unit}` : ""}.`
               : "Each square is a day: filled on days you logged it."
@@ -97,6 +110,7 @@ export function HabitView({ shell, habitId }: { shell: Shell; habitId: number })
               { label: "Day", value: (d) => longDate(d.date) },
               { label: "Value", value: (d) => fmtValue(h, d.value), num: true },
               { label: "Status", value: (d) => stateWord(d.state) },
+              ...(graded(h) ? [{ label: "How well", value: (d: HabitStats["days"][number]) => marginWords(h, d.margin) }] : []),
             ]}
           />
         }
@@ -127,7 +141,13 @@ function ValueChart({ data, shell }: { data: HabitStats; shell: Shell }) {
   const color = slot(h.color);
   const unit = unitOf(h.kind);
   const fmt = (v: number) => (h.kind === "check" ? plural(Math.round(v), "day") : fmtValue(h, v));
-  const ref = h.target != null && h.goal !== "none" && h.kind !== "check" ? [{ value: h.target, label: `${h.goal === "at_most" ? "limit" : "target"} ${compact(h.target, unit)}`, color: FG }] : [];
+  const ref =
+    h.target != null && h.goal !== "none" && h.kind !== "check"
+      ? [
+          { value: h.target, label: `${h.kind === "time" ? (h.goal === "at_most" ? "by" : "from") : h.goal === "at_most" ? "limit" : "target"} ${compact(h.target, unit)}`, color: FG },
+          ...(h.partial != null && data.partial_x != null ? [{ value: data.partial_x, label: `${h.partial_label || "partly"} ${compact(h.partial, unit)}`, color: MUTED }] : []),
+        ]
+      : [];
   const summed = h.kind === "check" || h.aggregate === "sum";
 
   if (h.period !== "day") {
@@ -140,7 +160,7 @@ function ValueChart({ data, shell }: { data: HabitStats; shell: Shell }) {
           <LineChart
             labels={ps.map((p) => p.label)}
             details={ps.map((p) => `${h.period === "week" ? "Week of " : ""}${longDate(p.start)}`)}
-            series={[{ id: "v", label: h.name, color, values: ps.map((p) => p.value) }]}
+            series={[{ id: "v", label: h.name, color, values: ps.map((p) => axisValue(h, p)) }]}
             refs={ref}
             unit={unit}
             format={fmt}
@@ -153,13 +173,13 @@ function ValueChart({ data, shell }: { data: HabitStats; shell: Shell }) {
     return (
       <ChartCard
         title={`${h.period === "week" ? "Weekly" : "Monthly"} ${h.kind === "check" ? "count" : h.aggregate === "sum" ? "total" : "value"}`}
-        caption={`One column per ${h.period}; coloured when the target was met, grey when not (the current ${h.period} is lighter).`}
+        caption={`One column per ${h.period}; coloured when the target was met${h.partial != null ? ", lighter when partly met" : ""}, grey when not (the current ${h.period} is lighter).`}
         table={<PeriodTable data={data} />}
       >
         <ColumnChart
           labels={ps.map((p) => p.label)}
           details={ps.map((p) => `${h.period === "week" ? "Week of " : ""}${longDate(p.start)} · ${stateWord(p.state)}`)}
-          series={[{ id: "v", label: h.name, color, values: ps.map((p) => p.value ?? 0), colors: ps.map((p) => (p.state === "met" || h.goal === "none" ? color : MUTED)) }]}
+          series={[{ id: "v", label: h.name, color, values: ps.map((p) => p.value ?? 0), colors: ps.map((p) => stateFill(h, p.state, color)) }]}
           dim={ps.map((p, i) => (p.state === "pending" ? i : -1)).filter((i) => i >= 0)}
           refs={checkRef}
           unit={h.kind === "check" ? "number" : unit}
@@ -181,7 +201,7 @@ function ValueChart({ data, shell }: { data: HabitStats; shell: Shell }) {
       const w = weeks.get(wk) ?? { n: 0, sum: 0, due: 0 };
       if (d.value != null) {
         w.n += 1;
-        w.sum += h.kind === "check" ? (d.value > 0 ? 1 : 0) : d.value;
+        w.sum += h.kind === "check" ? (d.value > 0 ? 1 : 0) : (axisValue(h, d) ?? 0);
       }
       if (d.state !== "rest") w.due += 1;
       weeks.set(wk, w);
@@ -227,7 +247,7 @@ function ValueChart({ data, shell }: { data: HabitStats; shell: Shell }) {
             unit={unit}
             format={fmt}
             label={per}
-            zeroBased={h.kind !== "amount"}
+            zeroBased={h.kind !== "amount" && h.kind !== "time"}
           />
         )}
       </ChartCard>
@@ -238,13 +258,13 @@ function ValueChart({ data, shell }: { data: HabitStats; shell: Shell }) {
     return (
       <ChartCard
         title="Each day"
-        caption={h.goal === "none" ? "What you logged each day." : `Coloured on days the target was ${h.goal === "at_most" ? "kept to" : "met"}, grey otherwise. The line is the daily ${h.goal === "at_most" ? "limit" : "target"}.`}
+        caption={h.goal === "none" ? "What you logged each day." : `Coloured on days the target was ${h.goal === "at_most" ? "kept to" : "met"}${h.partial != null ? `, lighter when partly met (${h.partial_label || "the looser threshold"})` : ""}, grey otherwise. The line is the daily ${h.goal === "at_most" ? "limit" : "target"}.`}
         table={<DayTable data={data} />}
       >
         <ColumnChart
           labels={days.map((d) => shortDate(d.date))}
           details={days.map((d) => `${longDate(d.date)}${d.state ? ` · ${stateWord(d.state)}` : ""}`)}
-          series={[{ id: "v", label: h.name, color, values: days.map((d) => d.value ?? 0), colors: days.map((d) => (d.state === "met" || h.goal === "none" ? color : MUTED)) }]}
+          series={[{ id: "v", label: h.name, color, values: days.map((d) => d.value ?? 0), colors: days.map((d) => stateFill(h, d.state, color)) }]}
           dim={days.map((d, i) => (d.state === "pending" ? i : -1)).filter((i) => i >= 0)}
           refs={ref}
           unit={unit}
@@ -256,7 +276,7 @@ function ValueChart({ data, shell }: { data: HabitStats; shell: Shell }) {
   }
 
   // measures: the day's value + a 7-day average (of the days that have one)
-  const vals = days.map((d) => d.value);
+  const vals = days.map((d) => axisValue(h, d));
   const avg = vals.map((_, i) => {
     const win = vals.slice(Math.max(0, i - 6), i + 1).filter((v): v is number => v != null);
     return win.length ? win.reduce((a, b) => a + b, 0) / win.length : null;
@@ -264,7 +284,7 @@ function ValueChart({ data, shell }: { data: HabitStats; shell: Shell }) {
   return (
     <ChartCard
       title="Each day"
-      caption="The day's value, with the average of the last 7 days to show the trend."
+      caption={h.kind === "time" ? `The time each day, with the 7-day average${h.target != null && h.goal !== "none" ? "; the lines are the target" + (h.partial != null ? " and the partly-met threshold" : "") : ""}. Later is higher.` : "The day's value, with the average of the last 7 days to show the trend."}
       legend={[
         { label: "7-day average", color, shape: "line" },
         { label: "Day's value", color: MUTED, shape: "line" },
@@ -282,7 +302,7 @@ function ValueChart({ data, shell }: { data: HabitStats; shell: Shell }) {
         unit={unit}
         format={fmt}
         label={`${h.name} each day`}
-        zeroBased={h.kind !== "amount"}
+        zeroBased={h.kind !== "amount" && h.kind !== "time"}
       />
     </ChartCard>
   );
@@ -296,7 +316,7 @@ function ConsistencyChart({ data }: { data: HabitStats }) {
   return (
     <ChartCard
       title="Consistency over time"
-      caption={`Share of the last ${w} ${unitWord} where the target was ${h.goal === "none" ? "logged" : "met"}, at each point. Days off and days without data don't count either way.`}
+      caption={`Share of the last ${w} ${unitWord} where the target was ${h.goal === "none" ? "logged" : "met"}, at each point.${h.partial != null ? " Partly met counts half." : ""} Days off and days without data don't count either way.`}
       table={
         <DataTable
           rows={[...ps].reverse()}
@@ -334,6 +354,7 @@ function DayTable({ data }: { data: HabitStats }) {
         { label: "Day", value: (d) => longDate(d.date) },
         { label: "Value", value: (d) => fmtValue(h, d.value), num: true },
         { label: "Status", value: (d) => stateWord(d.state) },
+        ...(graded(h) ? [{ label: "How well", value: (d: HabitStats["days"][number]) => marginWords(h, d.margin) }] : []),
       ]}
     />
   );
@@ -348,6 +369,7 @@ function PeriodTable({ data }: { data: HabitStats }) {
         { label: h.period === "week" ? "Week of" : "Month", value: (p) => longDate(p.start) },
         { label: "Value", value: (p) => (h.kind === "check" ? `${p.value ?? 0} days` : fmtValue(h, p.value)), num: true },
         { label: "Status", value: (p) => stateWord(p.state) },
+        ...(graded(h) ? [{ label: "How well", value: (p: HabitStats["periods"][number]) => marginWords(h, p.margin) }] : []),
       ]}
     />
   );

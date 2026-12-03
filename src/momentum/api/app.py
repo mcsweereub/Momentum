@@ -29,11 +29,13 @@ class Strict(BaseModel):
 
 class HabitIn(Strict):
     name: str = Field(min_length=1, max_length=60)
-    kind: Literal["check", "count", "amount", "duration", "scale"] = "check"
+    kind: Literal["check", "count", "amount", "duration", "scale", "time"] = "check"
     unit: str = Field(default="", max_length=20)
     aggregate: Literal["sum", "avg", "last", "max"] | None = None
     goal: Literal["at_least", "at_most", "none"] = "at_least"
     target: float | None = Field(default=None, ge=0, le=1e9)
+    partial: float | None = Field(default=None, ge=0, le=1e9)
+    partial_label: str | None = Field(default=None, max_length=40)
     period: Literal["day", "week", "month"] = "day"
     days: int = Field(default=127, ge=1, le=127)
     scale_max: int = Field(default=10, ge=2, le=100)
@@ -45,11 +47,13 @@ class HabitIn(Strict):
 
 class HabitPatch(Strict):
     name: str | None = Field(default=None, min_length=1, max_length=60)
-    kind: Literal["check", "count", "amount", "duration", "scale"] | None = None
+    kind: Literal["check", "count", "amount", "duration", "scale", "time"] | None = None
     unit: str | None = Field(default=None, max_length=20)
     aggregate: Literal["sum", "avg", "last", "max"] | None = None
     goal: Literal["at_least", "at_most", "none"] | None = None
     target: float | None = Field(default=None, ge=0, le=1e9)
+    partial: float | None = Field(default=None, ge=0, le=1e9)
+    partial_label: str | None = Field(default=None, max_length=40)
     period: Literal["day", "week", "month"] | None = None
     days: int | None = Field(default=None, ge=1, le=127)
     scale_max: int | None = Field(default=None, ge=2, le=100)
@@ -173,6 +177,7 @@ def create_app(store: Store, *, token: str, origins: list[str] | None = None, do
         values = body.model_dump(exclude_unset=True)
         if values.get("goal") == "none":
             values["target"] = None
+            values["partial"] = None
         return {"habit": H.update_habit(store, hid, values)}
 
     @app.delete("/api/habits/{hid}")

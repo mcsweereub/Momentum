@@ -218,7 +218,7 @@ def test_habit_stats_and_progress(store):
         H.log(store, h, 8 if o % 2 else 5, day=TODAY - timedelta(days=o), today=TODAY)
     s = analytics.habit_stats(store, h, TODAY - timedelta(days=6), TODAY, today=TODAY)
     assert len(s["days"]) == 7 and s["stats"]["total"] == 8 * 3 + 5 * 4
-    assert s["consistency"] == {"pct": 50.0, "met": 3, "missed": 3}
+    assert s["consistency"] == {"pct": 50.0, "met": 3, "partial": 0, "missed": 3}
     p = analytics.progress(store, TODAY - timedelta(days=13), TODAY, today=TODAY)
     assert p["consistency"]["met"] == 7 and p["consistency"]["missed"] == 6
     assert p["days"][TODAY.isoformat()]["due"] == 1

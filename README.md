@@ -4,11 +4,16 @@ A habit tracker for anything you want to do more of, or less of. You log in the 
 Claude Code what you did, and Momentum shows your streaks and how consistent you've been over time.
 
 - **Tracks many kinds of thing**: done / not done (floss, journal), counts (glasses of water, coffees),
-  amounts with a unit (km run, pages, kg), durations (meditation, sleep, screen time) and ratings
-  (mood, energy, 1-10).
+  amounts with a unit (km run, pages, kg), durations (meditation, sleep, screen time), ratings
+  (mood, energy, 1-10) and times of day (bedtime, wake-up). A bedtime goes on the date the evening
+  started, so 00:40 counts as 40 minutes after a midnight target, not as early morning.
 - **Targets that fit the habit**: *at least* or *at most*, per day, week or month ("8 glasses a day",
   "gym 3 times a week", "no more than 14 drinks a week"), or no target at all (weight, mood).
   Daily habits can be due only on some weekdays; the other days are days off and don't break a streak.
+- **How well, not just whether**: a habit can have a looser second threshold that counts as *partly met*
+  ("bed by 23:30; by midnight is partly met", "2,000 kcal; under 2,500 maintenance is partly met").
+  Partly met counts half towards consistency and neither extends nor breaks a streak. Each day also
+  gets a margin ("20m early", "300 kcal over"), shown in the app, the tables and Claude's replies.
 - **Charts**: streaks, a rolling consistency line, values against the target, calendar heatmaps, and a
   Progress page across every habit. Every chart has a table view.
 - **Dictation through Claude Code**: "log 3 glasses of water, a 5k run and mood 7" and Claude logs it
@@ -118,13 +123,14 @@ Every view (Today, a habit's page, Progress, and the CLI's summary) uses one cal
 
 | View | Chart | Why |
 |---|---|---|
-| Today | one row per habit with its own control: done toggle, − / + stepper, add box, 1-10 buttons | Logging is one click; the progress line says where you are in words. |
-| | last 7 results as small squares (✓ met, empty missed, dashed open, dot day off) | Recent consistency without a chart, and it reads without colour. |
-| Habit | stat tiles: streak, % of targets met, average, best day (or latest, for measures) | The headline numbers first. |
-| | totals: a column per day (per week beyond 92 days), met in colour, missed in grey, target as a dashed line | Days against the target. |
+| Today | one row per habit with its own control: done toggle, − / + stepper, add box, 1-10 buttons, a time picker | Logging is one click; the progress line says where you are in words. |
+| | last 7 results as small squares (✓ met, ~ lighter partly met, empty missed, dashed open, dot day off) | Recent consistency without a chart, and it reads without colour. |
+| Habit | stat tiles: streak, % of targets met, average, best day (or latest, for measures; the average margin for graded habits) | The headline numbers first. |
+| | totals: a column per day (per week beyond 92 days), met in colour, partly met lighter, missed in grey, target (and partly-met threshold) as dashed lines | Days against the target. |
 | | measures (weight, mood): the day's value and a 7-day average as lines, on an axis fitted to the values | Change in a level, which columns from zero would flatten. |
+| | times of day: the same lines on a clock axis that runs through midnight (later is higher) | A bedtime of 00:20 sits just above 23:50, not 23 hours below it. |
 | | rolling consistency line with an 80% reference | Whether the habit is getting steadier. |
-| | calendar: filled = met, outlined = missed, dot = day off (or shaded by amount when that's the point) | Streaks and weekday patterns. |
+| | calendar: filled = met, lighter = partly met, outlined = missed, dot = day off (or shaded by amount when that's the point) | Streaks and weekday patterns. |
 | Progress | weekly share of all targets met, as a line | Overall consistency over time. |
 | | calendar shaded by the share of daily targets met | Good and bad days at a glance. |
 | | habits ranked by consistency, each with a sparkline, its last 14 results and its streak | Comparing habits: the longest bar wins. |

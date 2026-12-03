@@ -22,8 +22,27 @@ export function niceTicks(min: number, max: number, count = 5): number[] {
 const NUM_COMPACT = new Intl.NumberFormat("en-GB", { notation: "compact", maximumFractionDigits: 1 });
 const NUM = new Intl.NumberFormat("en-GB", { maximumFractionDigits: 1 });
 
-/** number = counts and amounts; minutes = durations (shown as 1h 30m); percent = 0..100. */
-export type Unit = "number" | "percent" | "minutes";
+/** number = counts and amounts; minutes = durations (shown as 1h 30m); percent = 0..100;
+ * clock = minutes after midnight on an axis that may run past 24:00 or below 0 (shown as 23:30). */
+export type Unit = "number" | "percent" | "minutes" | "clock";
+
+export function fmtClock(v: number): string {
+  const m = ((Math.round(v) % 1440) + 1440) % 1440;
+  return `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+}
+
+/** Ticks for a clock axis: whole steps of 15, 30, 60 or 120 minutes. */
+export function clockTicks(min: number, max: number, count = 5): number[] {
+  if (min === max) {
+    min -= 30;
+    max += 30;
+  }
+  const raw = (max - min) / Math.max(1, count);
+  const step = [15, 30, 60, 120, 180, 240].find((s) => s >= raw) ?? 360;
+  const out: number[] = [];
+  for (let v = Math.floor(min / step) * step; v <= Math.ceil(max / step) * step; v += step) out.push(v);
+  return out;
+}
 
 export function fmtMinutes(v: number): string {
   const m = Math.round(Math.abs(v));
@@ -37,6 +56,7 @@ export function fmtMinutes(v: number): string {
 export function axisFormatter(ticks: number[], unit: Unit): (v: number) => string {
   if (unit === "percent") return (v) => `${v < 0 ? "−" : ""}${Math.abs(v).toFixed(0)}%`;
   if (unit === "minutes") return fmtMinutes;
+  if (unit === "clock") return fmtClock;
   const big = ticks.some((t) => Math.abs(t) >= 10_000);
   const f = big ? NUM_COMPACT : NUM;
   return (v) => (v < 0 ? "−" + f.format(-v) : f.format(v));
@@ -45,6 +65,7 @@ export function axisFormatter(ticks: number[], unit: Unit): (v: number) => strin
 /** Compact value for direct labels (1.2K, 840, 7.5, 1h 30m). */
 export function compact(v: number, unit: Unit): string {
   if (unit === "percent") return `${v.toFixed(0)}%`;
+  if (unit === "clock") return fmtClock(v);
   if (unit === "minutes") return fmtMinutes(v);
   const f = Math.abs(v) < 10_000 ? NUM : NUM_COMPACT;
   return (v < 0 ? "−" : "") + f.format(Math.abs(v));

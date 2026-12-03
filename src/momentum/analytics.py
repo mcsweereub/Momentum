@@ -4,14 +4,19 @@ period, and everything else reads from that.
 
 Period states:
   met       the target was reached (at least) or not exceeded (at most); goal 'none': something logged
+  partial   not the target, but within the looser threshold ("partly met": bed within 30 min, under
+            maintenance calories); shown with its label
   missed    the period is over and it wasn't
   pending   the current period, not decided yet (an 'at most' habit already over its limit is missed)
   rest      a daily habit's day off (not one of its weekdays)
   none      no data for an averaged/last-value habit (a mood not rated): neither met nor missed
   before    the first, partial period before the habit started, when it wasn't met
 
-Streaks count consecutive met periods, skipping rest/none/pending; a miss ends them. Consistency
-= met / (met + missed). A summed habit with nothing logged counts as 0 for the day.
+Each decided period also has a margin: how far it beat (+) or missed (-) the target.
+
+Streaks count consecutive met periods, skipping rest/none/pending/partial; a miss ends them.
+Consistency = (met + partial / 2) / (met + partial + missed).
+A summed habit with nothing logged counts as 0 for the day.
 """
 
 from __future__ import annotations
@@ -22,12 +27,12 @@ from datetime import date, timedelta
 from typing import Any
 
 from . import dates as D
-from .habits import combine, describe_target, fmt_value
+from .habits import combine, describe_target, fmt_value, margin_words, on_axis
 from .store import Store
 
 EPS = 1e-9
 ROLLING = {"day": 28, "week": 8, "month": 6}  # periods in the rolling-consistency window
-DECIDED = ("met", "missed")
+DECIDED = ("met", "partial", "missed")
 
 
 def summed(habit: dict[str, Any]) -> bool:
@@ -56,7 +61,8 @@ class Evaluation:
 
     # -- streaks & consistency ----------------------------------------------------------------
     def streaks(self, upto: int | None = None) -> tuple[int, int]:
-        """(current, best) in periods. `upto` = evaluate as if the last period were that index."""
+        """(current, best) in periods. `upto` = evaluate as if the last period were that index.
+        A partly-met period neither extends nor breaks a streak."""
         ps = self.periods if upto is None else self.periods[: upto + 1]
         cur = 0
         for p in reversed(ps):
@@ -75,20 +81,27 @@ class Evaluation:
 
     def consistency(self, date_from: str | None = None, date_to: str | None = None) -> dict[str, Any]:
         sel = [p for p in self.periods if (not date_from or p["end"] >= date_from) and (not date_to or p["start"] <= date_to)]
-        met = sum(p["state"] == "met" for p in sel)
-        missed = sum(p["state"] == "missed" for p in sel)
-        return {"pct": round(100 * met / (met + missed), 1) if met + missed else None, "met": met, "missed": missed}
+        return score([p["state"] for p in sel])
 
     def rolling(self) -> list[float | None]:
-        """For each period: % met over the last ROLLING[period] periods (decided ones only)."""
+        """For each period: the consistency score over the last ROLLING[period] periods."""
         w = ROLLING[self.habit["period"]]
-        out: list[float | None] = []
-        for i in range(len(self.periods)):
-            win = self.periods[max(0, i - w + 1): i + 1]
-            met = sum(p["state"] == "met" for p in win)
-            dec = sum(p["state"] in DECIDED for p in win)
-            out.append(round(100 * met / dec, 1) if dec else None)
-        return out
+        return [score([p["state"] for p in self.periods[max(0, i - w + 1): i + 1]])["pct"] for i in range(len(self.periods))]
+
+    def margin(self, date_from: str | None = None, date_to: str | None = None) -> float | None:
+        """The average margin over decided periods: + = beat the target by that much on average."""
+        ms = [p["margin"] for p in self.periods if p["state"] in DECIDED and p["margin"] is not None
+              and (not date_from or p["end"] >= date_from) and (not date_to or p["start"] <= date_to)]
+        return sum(ms) / len(ms) if ms else None
+
+
+def score(states: list[str]) -> dict[str, Any]:
+    """Consistency of some periods: met counts 1, partly met 1/2, missed 0 (others don't count)."""
+    met = states.count("met")
+    partial = states.count("partial")
+    missed = states.count("missed")
+    n = met + partial + missed
+    return {"pct": round(100 * (met + partial / 2) / n, 1) if n else None, "met": met, "partial": partial, "missed": missed}
 
 
 def evaluate(store: Store, habit: dict[str, Any], *, today: date | None = None, week_start: int | None = None,
@@ -116,7 +129,7 @@ def evaluate(store: Store, habit: dict[str, Any], *, today: date | None = None, 
 
 
 def _period(habit: dict[str, Any], vals: list[tuple[str, float]], s: date, e: date, today: date, start: date) -> dict[str, Any]:
-    """One period's value and state; `vals` = its days' values, in date order."""
+    """One period's value, state and margin; `vals` = its days' values, in date order."""
     ss, es = s.isoformat(), e.isoformat()
     has = bool(vals)
     agg = habit["aggregate"]
@@ -126,13 +139,16 @@ def _period(habit: dict[str, Any], vals: list[tuple[str, float]], s: date, e: da
     elif summed(habit):
         value = float(sum(v for _, v in vals))
     elif agg == "avg":
-        value = sum(v for _, v in vals) / len(vals)
+        value = combine(habit, [v for _, v in vals])
     elif agg == "max":
         value = max(v for _, v in vals)
     else:  # last
         value = vals[-1][1]
     current = s <= today <= e
+    # a day's "latest value" (bedtime, weight) is settled once logged; totals and averages can still move
+    open_ = current and not (has and agg == "last" and habit["period"] == "day" and not summed(habit))
     goal, target = habit["goal"], habit["target"]
+    margin = None
     if habit["period"] == "day" and not D.scheduled(s, habit["days"]):
         state = "rest"
     elif goal == "none" or target is None:
@@ -140,14 +156,32 @@ def _period(habit: dict[str, Any], vals: list[tuple[str, float]], s: date, e: da
         state = "met" if logged else ("pending" if current else "missed")
     elif value is None:
         state = "pending" if current else "none"
-    elif goal == "at_least":
-        state = "met" if value >= target - EPS else ("pending" if current else "missed")
-    else:  # at_most
-        state = "missed" if value > target + EPS else ("pending" if current else "met")
+    else:
+        x = on_axis(habit, value)
+        margin = (x - target) if goal == "at_least" else (target - x)
+        verdict = judge(habit, x)
+        if goal == "at_least":
+            state = "met" if verdict == "met" else ("pending" if open_ else verdict)
+        else:  # at most: going over can't be undone (a total only grows), so that shows at once
+            state = ("pending" if verdict == "met" else verdict) if open_ else verdict
     if s < start and state != "met":
         state = "before"  # a first, partial week/month isn't held against you
     return {"start": ss, "end": es, "label": D.period_label(s, habit["period"]), "value": value, "state": state,
-            "days_logged": len(vals)}
+            "margin": margin, "days_logged": len(vals)}
+
+
+def judge(habit: dict[str, Any], x: float) -> str:
+    """met / partial / missed for a value already on the habit's axis (see habits.on_axis)."""
+    t = habit["target"]
+    p = habit.get("partial")
+    p = on_axis(habit, p) if p is not None else None
+    if habit["goal"] == "at_least":
+        if x >= t - EPS:
+            return "met"
+        return "partial" if p is not None and x >= p - EPS else "missed"
+    if x <= t + EPS:
+        return "met"
+    return "partial" if p is not None and x <= p + EPS else "missed"
 
 
 # -- summaries ----------------------------------------------------------------------------------
@@ -163,6 +197,8 @@ def progress_words(habit: dict[str, Any], p: dict[str, Any] | None) -> str:
         if habit["period"] == "day":
             return f"done {when}" if v else f"not done {when}"
         return f"{int(v or 0)} of {int(t)} {when}" if habit["goal"] == "at_least" else f"{int(v or 0)} (limit {int(t)}) {when}"
+    if habit["kind"] == "time":
+        return f"{fmt_value(habit, v)} {when}" if v is not None else f"not logged {when}"
     shown = fmt_value(habit, v, unit=False) if v is not None else "no rating"
     if habit["goal"] == "at_least":
         return f"{shown} of {fmt_value(habit, t)} {when}"
@@ -195,6 +231,7 @@ def card(store: Store, habit: dict[str, Any], ev: Evaluation, on: date | None = 
         "due": habit["period"] != "day" or D.scheduled(on, habit["days"]),
         "period": p,
         "progress_words": progress_words(habit, p),
+        "how_well": how_well(habit, p),
         "remaining": remaining,
         "streak": cur,
         "best_streak": best,
@@ -203,6 +240,17 @@ def card(store: Store, habit: dict[str, Any], ev: Evaluation, on: date | None = 
         "recent": [{"start": r["start"], "label": r["label"], "state": r["state"], "value": r["value"]} for r in recent],
         "entries": entries,
     }
+
+
+def how_well(habit: dict[str, Any], p: dict[str, Any] | None) -> str:
+    """By how much: "20m early", "within 30 min, 15m late", "under maintenance, 300 kcal over",
+    "500 kcal under so far" while the day (or week) is still open."""
+    if not p or p.get("margin") is None or p["state"] in ("rest", "before", "none"):
+        return ""
+    words = margin_words(habit, p["margin"])
+    if p["state"] == "partial":
+        return f"{habit.get('partial_label') or 'partly met'}, {words}"
+    return words + (" so far" if p["state"] == "pending" else "")
 
 
 def public(habit: dict[str, Any]) -> dict[str, Any]:
@@ -224,10 +272,15 @@ def habit_stats(store: Store, habit: dict[str, Any], date_from: date, date_to: d
         st = by_start.get(ds, {}).get("state") if daily else None
         if d < ev.start:
             st = "before"
-        days_out.append({"date": ds, "value": ev.day_values.get(ds), "state": st})
+        v = ev.day_values.get(ds)
+        p = by_start.get(ds, {}) if daily else {}
+        # x = the value on the chart axis (times wrap around the target, so 00:45 plots after 23:40)
+        days_out.append({"date": ds, "value": v, "x": on_axis(habit, v) if v is not None else None, "state": st,
+                         "margin": p.get("margin")})
     roll = ev.rolling()
     idx = [i for i, p in enumerate(ev.periods) if p["end"] >= fs and p["start"] <= ts]
-    periods = [{**ev.periods[i], "rolling": roll[i]} for i in idx]
+    periods = [{**ev.periods[i], "rolling": roll[i],
+                "x": on_axis(habit, ev.periods[i]["value"]) if ev.periods[i]["value"] is not None else None} for i in idx]
     in_range = [v for d, v in ev.day_values.items() if fs <= d <= ts]
     elapsed_from = max(date_from, ev.start)
     n_days = (date_to - elapsed_from).days + 1 if elapsed_from <= date_to else 0
@@ -244,12 +297,15 @@ def habit_stats(store: Store, habit: dict[str, Any], date_from: date, date_to: d
         "days": days_out,
         "periods": periods,
         "rolling_window": ROLLING[habit["period"]],
+        "partial_x": on_axis(habit, habit["partial"]) if habit.get("partial") is not None else None,
         "streak": {"current": cur, "best": best, "unit": D.period_noun(habit["period"])},
         "consistency": ev.consistency(fs, ts),
         "current": card(store, habit, ev),
         "stats": {
             "total": total,
-            "per_day": (total / n_days if n_days else None) if total is not None else (sum(in_range) / len(in_range) if in_range else None),
+            "per_day": (total / n_days if n_days else None) if total is not None else (combine({**habit, "aggregate": "avg"}, in_range) if in_range else None),
+            "margin": ev.margin(fs, ts),
+            "margin_words": margin_words(habit, ev.margin(fs, ts)),
             "per_period": (sum(decided) / len(decided)) if decided else None,
             "logged_days": len(in_range),
             "days": n_days,
@@ -260,43 +316,35 @@ def habit_stats(store: Store, habit: dict[str, Any], date_from: date, date_to: d
 
 
 def progress(store: Store, date_from: date, date_to: date, *, today: date | None = None, habits: list[dict[str, Any]] | None = None) -> dict[str, Any]:
-    """Across all active habits: weekly consistency, a daily completion map, and a row per habit."""
+    """Across all active habits: weekly consistency, a daily completion map, and a row per habit.
+    Partly met counts as half everywhere (see `score`)."""
     today = today or date.today()
     ws = store.week_start()
     date_to = min(date_to, today)
     fs, ts = date_from.isoformat(), date_to.isoformat()
     habits = habits if habits is not None else store.habits()
     weeks = D.periods(date_from, date_to, "week", ws)
-    week_met = defaultdict(int)
-    week_missed = defaultdict(int)
-    day_met = defaultdict(int)
-    day_due = defaultdict(int)
+    week_states: dict[str, list[str]] = defaultdict(list)
+    day_states: dict[str, list[str]] = defaultdict(list)
+    all_states: list[str] = []
     rows = []
-    all_met = all_missed = 0
     for h in habits:
         ev = evaluate(store, h, today=today, week_start=ws)
         for p in ev.periods:
             if p["end"] < fs or p["start"] > ts:
                 continue
-            if h["period"] == "day":
-                if p["state"] in ("met", "missed", "pending"):
-                    day_due[p["start"]] += 1
-                    day_met[p["start"]] += p["state"] == "met"
+            if h["period"] == "day" and p["state"] in (*DECIDED, "pending"):
+                day_states[p["start"]].append(p["state"])
             if h["period"] in ("day", "week") and p["state"] in DECIDED:
-                wk = D.period_start(date.fromisoformat(p["start"]), "week", ws).isoformat()
-                if p["state"] == "met":
-                    week_met[wk] += 1
-                else:
-                    week_missed[wk] += 1
-        c = ev.consistency(fs, ts)
-        all_met += c["met"]
-        all_missed += c["missed"]
+                week_states[D.period_start(date.fromisoformat(p["start"]), "week", ws).isoformat()].append(p["state"])
+            all_states.append(p["state"])
         roll = ev.rolling()
         sel = [i for i, p in enumerate(ev.periods) if p["end"] >= fs and p["start"] <= ts]
         cur, best = ev.streaks()
         rows.append({
             **card(store, h, ev, history=14),
-            "consistency": c,
+            "consistency": ev.consistency(fs, ts),
+            "margin_words": margin_words(h, ev.margin(fs, ts)),
             "trend": [{"start": ev.periods[i]["start"], "label": ev.periods[i]["label"], "pct": roll[i]} for i in sel],
             "streak": cur,
             "best_streak": best,
@@ -304,15 +352,15 @@ def progress(store: Store, date_from: date, date_to: date, *, today: date | None
     week_rows = []
     for s, _e in weeks:
         k = s.isoformat()
-        m, x = week_met.get(k, 0), week_missed.get(k, 0)
-        week_rows.append({"start": k, "label": D.period_label(s, "week"), "met": m, "missed": x,
-                          "pct": round(100 * m / (m + x), 1) if m + x else None})
-    daymap = {d: {"met": day_met[d], "due": n, "pct": round(100 * day_met[d] / n, 1)} for d, n in day_due.items() if n}
+        week_rows.append({"start": k, "label": D.period_label(s, "week"), **score(week_states.get(k, []))})
+    daymap = {}
+    for d, sts in day_states.items():
+        sc = score([s if s != "pending" else "missed" for s in sts])  # today: share done so far
+        daymap[d] = {"met": sc["met"], "partial": sc["partial"], "due": len(sts), "pct": sc["pct"]}
     entries = store.q("SELECT COUNT(*) AS n FROM entries WHERE date BETWEEN ? AND ?", (fs, ts))[0]["n"]
     return {
         "range": {"from": fs, "to": ts},
-        "consistency": {"pct": round(100 * all_met / (all_met + all_missed), 1) if all_met + all_missed else None,
-                        "met": all_met, "missed": all_missed},
+        "consistency": score(all_states),
         "weeks": week_rows,
         "days": daymap,
         "habits": rows,
@@ -326,4 +374,5 @@ def today_view(store: Store, on: date, *, today: date | None = None) -> dict[str
     cards = [card(store, h, evaluate(store, h, today=today, week_start=ws), on) for h in store.habits()]
     due = [c for c in cards if c["due"] and c["habit"]["period"] == "day" and c["period"]]
     done = sum(c["period"]["state"] == "met" for c in due)
-    return {"date": on.isoformat(), "today": today.isoformat(), "habits": cards, "due": len(due), "done": done}
+    partly = sum(c["period"]["state"] == "partial" for c in due)
+    return {"date": on.isoformat(), "today": today.isoformat(), "habits": cards, "due": len(due), "done": done, "partial": partly}

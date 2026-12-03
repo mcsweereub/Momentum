@@ -7,4 +7,4 @@ export { ColumnChart, type ColumnSeries } from "./ColumnChart";
 export { Heatmap, type HeatDay } from "./Heatmap";
 export { Sparkline, StatTile } from "./StatTile";
 export * from "./colors";
-export { compact, fmtMinutes, type Unit } from "./scale";
+export { clockTicks, compact, fmtClock, fmtMinutes, type Unit } from "./scale";

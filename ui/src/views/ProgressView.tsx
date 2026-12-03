@@ -30,7 +30,7 @@ export function ProgressView({ shell }: { shell: Shell }) {
       </PageHead>
       <ErrorNote error={error} />
       <div className="mom-kpis mom-kpis-4">
-        <StatTile label="Targets met" value={c.pct == null ? "–" : `${Math.round(c.pct)}%`} note={`${c.met} of ${c.met + c.missed} days and weeks with a result`} trend={weeks.slice(-12).map((w) => w.pct)} />
+        <StatTile label="Targets met" value={c.pct == null ? "–" : `${Math.round(c.pct)}%`} note={`${c.met}${c.partial ? ` (+${c.partial} partly)` : ""} of ${c.met + c.partial + c.missed} results${c.partial ? "; partly counts half" : " (days and weeks)"}`} trend={weeks.slice(-12).map((w) => w.pct)} />
         <StatTile label="On a streak" value={`${onStreak.length} of ${rows.length}`} note="habits whose last result was met" />
         <StatTile label="Longest current streak" value={top && top.streak ? plural(top.streak, top.streak_unit) : "–"} note={top && top.streak ? top.habit.name : undefined} />
         <StatTile label="Entries" value={data.entries.toLocaleString("en-GB")} note="logged in this period" />
@@ -38,13 +38,14 @@ export function ProgressView({ shell }: { shell: Shell }) {
       <div className="mom-grid-2">
         <ChartCard
           title="Targets met each week"
-          caption="Across all daily and weekly habits: the share of results that week that met their target."
+          caption="Across all daily and weekly habits: the share of results that week that met their target (partly met counts half)."
           table={
             <DataTable
               rows={[...weeks].reverse()}
               columns={[
                 { label: "Week of", value: (w) => longDate(w.start) },
                 { label: "Met", value: (w) => w.met, num: true },
+                { label: "Partly", value: (w) => w.partial, num: true },
                 { label: "Missed", value: (w) => w.missed, num: true },
                 { label: "Share met", value: (w) => `${Math.round(w.pct ?? 0)}%`, num: true },
               ]}
@@ -54,7 +55,7 @@ export function ProgressView({ shell }: { shell: Shell }) {
           {weeks.length ? (
             <LineChart
               labels={weeks.map((w) => w.label)}
-              details={weeks.map((w) => `Week of ${longDate(w.start)} · ${w.met} met, ${w.missed} missed`)}
+              details={weeks.map((w) => `Week of ${longDate(w.start)} · ${w.met} met${w.partial ? `, ${w.partial} partly` : ""}, ${w.missed} missed`)}
               series={[{ id: "w", label: "Targets met", color: ACCENT, values: weeks.map((w) => w.pct), area: true }]}
               refs={[{ value: 80, label: "80%", color: MUTED }]}
               unit="percent"
@@ -73,12 +74,12 @@ export function ProgressView({ shell }: { shell: Shell }) {
               rows={dayKeys.slice().reverse().map((d) => ({ d, ...data.days[d] }))}
               columns={[
                 { label: "Day", value: (r) => longDate(r.d) },
-                { label: "Met", value: (r) => `${r.met} of ${r.due}`, num: true },
+                { label: "Met", value: (r) => `${r.met}${r.partial ? ` (+${r.partial} partly)` : ""} of ${r.due}`, num: true },
               ]}
             />
           }
         >
-          <Heatmap days={calDays} mode="value" color={ACCENT} weekStart={shell.weekStart} cellMax={22} label="Daily completion" format={(d) => (d.value == null ? "nothing due" : `${data.days[d.date].met} of ${data.days[d.date].due} met`)} />
+          <Heatmap days={calDays} mode="value" color={ACCENT} weekStart={shell.weekStart} cellMax={22} label="Daily completion" format={(d) => (d.value == null ? "nothing due" : `${data.days[d.date].met} of ${data.days[d.date].due} met${data.days[d.date].partial ? `, ${data.days[d.date].partial} partly` : ""}`)} />
         </ChartCard>
       </div>
       <ChartCard
@@ -91,7 +92,8 @@ export function ProgressView({ shell }: { shell: Shell }) {
               { label: "Habit", value: (r) => r.habit.name },
               { label: "Target", value: (r) => r.target_words },
               { label: "Met", value: (r) => (r.consistency.pct == null ? "–" : `${Math.round(r.consistency.pct)}%`), num: true },
-              { label: "Results", value: (r) => `${r.consistency.met}/${r.consistency.met + r.consistency.missed}`, num: true },
+              { label: "Results", value: (r) => `${r.consistency.met}${r.consistency.partial ? `+${r.consistency.partial}~` : ""}/${r.consistency.met + r.consistency.partial + r.consistency.missed}`, num: true },
+              { label: "On average", value: (r) => r.margin_words ?? "" },
               { label: "Streak", value: (r) => `${r.streak} (best ${r.best_streak})`, num: true },
             ]}
           />

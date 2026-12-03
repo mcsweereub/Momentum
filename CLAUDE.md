@@ -1,6 +1,6 @@
 # Momentum
 
-Habit tracker: habits of five kinds (check, count, amount, duration, scale) with at-least / at-most /
+Habit tracker: habits of six kinds (check, count, amount, duration, scale, time of day) with at-least / at-most /
 no targets per day, week or month; streaks and consistency over time. One module of the user's hub
 (see ../TheInformantGUI/CLAUDE.md for the hub design: pywebview + React + FastAPI, hub contract v1).
 It must work both standalone (`momentum-gui`) and as a hub tab (`manifest.json`, `MomentumModule`).
@@ -21,6 +21,13 @@ habit while working in this repo, use the CLI the same way: `uv run momentum --s
 - Progress has one definition: `analytics.evaluate()` (day values, a state per period, streaks,
   consistency, rolling). Today, a habit's page, Progress and the CLI summary all build on it. Don't
   compute streaks or consistency a second way in a new endpoint or in the UI.
+  States are met / partial / missed (+ pending, rest, none, before): partial = between the target and the
+  habit's looser `partial` threshold, worth half in `score()`, skipped by streaks. Margins (`margin_words`,
+  `how_well`) are + when better than the target. `fmt_number`, `margin_words` and `parse_clock` have UI
+  twins in ui/src/format.ts: change both together.
+- Time-of-day habits store minutes after midnight (0..1439) and compare through `rel_minutes` / `on_axis`
+  (relative to the target, so 00:20 is 20 min after a 00:00 target, not 1,420 min before it). One value a
+  day (`last`; logging replaces). A bedtime is logged on the date the evening started.
 - The CLI and the API write the same SQLite file concurrently: keep WAL, the busy timeout, and the
   revision triggers (the UI polls `/api/status` and reloads when `revision` changes). A multi-item
   `log`/`batch` is all-or-nothing: resolve and check every item before writing, inside one transaction.

@@ -1,8 +1,8 @@
 import { useState } from "react";
 import type { Shell } from "../App";
 import { useApi, useLoad } from "../api";
-import { slot } from "../charts";
-import { addDays, dayWords, fmtValue, parseInput, plural } from "../format";
+import { slot, tint } from "../charts";
+import { addDays, dayWords, fmtClock, fmtValue, parseClock, parseInput, plural } from "../format";
 import type { Card } from "../types";
 import { ErrorNote, PageHead, SourceBadge, StateDots } from "../ui";
 
@@ -24,7 +24,13 @@ export function TodayView({ shell }: { shell: Shell }) {
     <div className={loading && data ? "is-loading" : ""}>
       <PageHead
         title={dayWords(on, shell.today)}
-        sub={data ? (data.due ? `${data.done} of ${plural(data.due, "daily target")} met${isToday ? " so far" : ""}` : "Nothing due on this day") : " "}
+        sub={
+          data
+            ? data.due
+              ? `${data.done} of ${plural(data.due, "daily target")} met${data.partial ? `, ${data.partial} partly` : ""}${isToday ? " so far" : ""}`
+              : "Nothing due on this day"
+            : " "
+        }
       >
         <div className="mom-daynav">
           <button onClick={() => setDay(addDays(on, -1))} aria-label="Previous day">
@@ -40,7 +46,7 @@ export function TodayView({ shell }: { shell: Shell }) {
       <ErrorNote error={error ?? err} />
       {data && data.due > 0 && (
         <div className="mom-day-meter" aria-hidden>
-          <div style={{ width: `${(100 * data.done) / data.due}%` }} />
+          <div style={{ width: `${(100 * (data.done + data.partial / 2)) / data.due}%` }} />
         </div>
       )}
       {[...groups].map(([g, cards]) => (
@@ -71,7 +77,8 @@ function HabitRow({ card, day, shell, onError }: { card: Card; day: string; shel
   const p = card.period;
   const value = p?.value ?? null;
   const met = p?.state === "met";
-  const over = p?.state === "missed" && h.goal === "at_most";
+  const partly = p?.state === "partial";
+  const over = p?.state === "missed" && (h.goal === "at_most" || h.kind === "time");
 
   const send = (v: number | null, mode: "add" | "set" = "add") => {
     setBusy(true);
@@ -128,6 +135,8 @@ function HabitRow({ card, day, shell, onError }: { card: Card; day: string; shel
       ) : (
         <AddBox h={card} text={text} setText={setText} busy={busy} label="Set" onAdd={(v) => send(v, "set")} />
       );
+  } else if (h.kind === "time") {
+    control = <TimeBox key={`${day}:${card.day_value}`} h={card} busy={busy} onSet={(v) => send(v, "set")} />;
   } else {
     control = <AddBox h={card} text={text} setText={setText} busy={busy} onAdd={(v) => send(v)} />;
   }
@@ -145,12 +154,19 @@ function HabitRow({ card, day, shell, onError }: { card: Card; day: string; shel
         <div className="mom-habit-progress">
           <span className={over ? "mom-danger-text" : met ? "mom-met-text" : undefined}>
             {met && "✓ "}
+            {partly && "~ "}
             {over && "✗ "}
             {card.progress_words}
           </span>
-          {h.goal !== "none" && h.target != null && h.kind !== "scale" && !(h.kind === "check" && h.period === "day") && (
+          {card.how_well && (h.kind === "time" || h.partial != null) && (
+            <span className="mom-muted mom-small">
+              {partly ? "partly met: " : ""}
+              {card.how_well}
+            </span>
+          )}
+          {h.goal !== "none" && h.target != null && h.kind !== "scale" && h.kind !== "time" && !(h.kind === "check" && h.period === "day") && (
             <div className={`mom-meter ${over ? "over" : ""}`} aria-hidden>
-              <div style={{ width: `${pct}%`, background: over ? undefined : color }} />
+              <div style={{ width: `${pct}%`, background: over ? undefined : partly ? tint(color) : color }} />
             </div>
           )}
         </div>
@@ -210,6 +226,28 @@ function AddBox({ h, text, setText, busy, onAdd, label = "Add" }: { h: Card; tex
       <input value={text} onChange={(e) => setText(e.target.value)} placeholder={placeholder} aria-label={`${habit.name}: amount to ${label.toLowerCase()}`} inputMode={habit.kind === "duration" ? "text" : "decimal"} />
       <button type="submit" disabled={busy || !ok}>
         {label}
+      </button>
+    </form>
+  );
+}
+
+/** A time of day: one per day, so setting it again replaces it (clear it by deleting the entry). */
+function TimeBox({ h, busy, onSet }: { h: Card; busy: boolean; onSet: (v: number) => void }) {
+  const habit = h.habit;
+  const current = h.day_value != null ? fmtClock(h.day_value) : "";
+  const [text, setText] = useState(current);
+  const v = parseClock(text);
+  return (
+    <form
+      className="mom-addbox"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (v != null) onSet(v);
+      }}
+    >
+      <input type="time" value={text} onChange={(e) => setText(e.target.value)} aria-label={`${habit.name}: time`} />
+      <button type="submit" disabled={busy || v == null || text === current}>
+        {current ? "Change" : "Set"}
       </button>
     </form>
   );

@@ -8,3 +8,5 @@ export const MUTED = "var(--mom-muted-mark)";
 export const FG = "var(--mom-fg)";
 export const DANGER = "var(--mom-danger)";
 export const POSITIVE = "var(--mom-positive)";
+/** The habit's colour, lighter: "partly met" (a full fill is met, an outline is missed). */
+export const tint = (color: string) => `color-mix(in srgb, ${color} 30%, transparent)`;

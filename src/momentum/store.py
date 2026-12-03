@@ -23,11 +23,13 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS habits (
   id INTEGER PRIMARY KEY,
   name TEXT NOT NULL UNIQUE COLLATE NOCASE,
-  kind TEXT NOT NULL,                       -- check | count | amount | duration | scale
+  kind TEXT NOT NULL,                       -- check | count | amount | duration | scale | time
   unit TEXT NOT NULL DEFAULT '',            -- glasses, km, pages... (duration: minutes; check/scale: '')
   aggregate TEXT NOT NULL DEFAULT 'sum',    -- how a day's entries combine: sum | avg | last | max
   goal TEXT NOT NULL DEFAULT 'at_least',    -- at_least | at_most | none (just track it)
-  target REAL,                              -- per period; NULL when goal = none
+  target REAL,                              -- per period; NULL when goal = none (time: minutes after midnight)
+  partial REAL,                             -- a looser threshold: reaching it is "partly met"; NULL = none
+  partial_label TEXT NOT NULL DEFAULT '',   -- what partly met means here ("under maintenance")
   period TEXT NOT NULL DEFAULT 'day',       -- day | week | month
   days INTEGER NOT NULL DEFAULT 127,        -- daily habits: weekdays it's due, bit 0 = Monday
   scale_max INTEGER NOT NULL DEFAULT 10,    -- scale habits: ratings run 1..scale_max
@@ -71,6 +73,12 @@ TRIGGERS = "".join(
     for op in ("INSERT", "UPDATE", "DELETE")
 )
 
+# Columns added after the first release: added to existing databases on open.
+MIGRATIONS = [
+    ("habits", "partial", "REAL"),
+    ("habits", "partial_label", "TEXT NOT NULL DEFAULT ''"),
+]
+
 SETTINGS_DEFAULTS: dict[str, Any] = {
     "week_start": "mon",  # mon | sun
 }
@@ -90,8 +98,15 @@ class Store:
         self.db.execute("PRAGMA foreign_keys = ON")
         self.db.execute("PRAGMA journal_mode = WAL")
         self.db.execute("PRAGMA busy_timeout = 15000")
+        self._migrate()
         self.db.executescript(SCHEMA + TRIGGERS)
         self._depth = 0
+
+    def _migrate(self) -> None:
+        for table, col, decl in MIGRATIONS:
+            cols = {r[1] for r in self.db.execute(f"PRAGMA table_info({table})")}
+            if cols and col not in cols:
+                self.db.execute(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")
 
     # -- low level -------------------------------------------------------------------------
     def q(self, sql: str, args: Iterable[Any] = ()) -> list[dict[str, Any]]:

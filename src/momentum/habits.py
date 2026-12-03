@@ -10,6 +10,15 @@ Kinds:
             measures use aggregate 'last'.
   duration  minutes (meditation, sleep, screen time); shown as 1h 30m.
   scale     a rating 1..scale_max (mood, energy); a day's ratings are averaged.
+  time      a time of day, minutes after midnight 0..1439 (bedtime, wake-up); the day keeps the
+            latest. Compared around the target, so 23:40 is "before 00:00" and 00:45 is 45 min
+            after it. A bedtime is logged on the date the evening started, even when it's after
+            midnight.
+
+A target can have a second, looser threshold (`partial`, named by `partial_label`): reaching it is
+"partly met" (bed within 30 minutes of midnight; calories over the 2,000 target but under 2,500
+maintenance). How well a period went is also given as a margin: by how much it beat or missed the
+target (20 min early, 150 kcal under).
 """
 
 from __future__ import annotations
@@ -22,13 +31,56 @@ from typing import Any
 from .dates import ALL_DAYS, DateError, iso, parse_day
 from .store import Store, now
 
-KINDS = ("check", "count", "amount", "duration", "scale")
+KINDS = ("check", "count", "amount", "duration", "scale", "time")
 AGGREGATES = ("sum", "avg", "last", "max")
 GOALS = ("at_least", "at_most", "none")
 PERIODS = ("day", "week", "month")
 SOURCES = ("app", "claude", "cli", "demo")
-DEFAULT_AGGREGATE = {"check": "sum", "count": "sum", "amount": "sum", "duration": "sum", "scale": "avg"}
+DEFAULT_AGGREGATE = {"check": "sum", "count": "sum", "amount": "sum", "duration": "sum", "scale": "avg", "time": "last"}
 MAX_VALUE = 1e9
+DAY_MIN = 1440
+
+
+# -- times of day ------------------------------------------------------------------------------
+def rel_minutes(v: float, ref: float) -> float:
+    """Signed minutes from `ref` to `v` on a 24h clock, the short way round (-720..720):
+    23:40 vs 00:00 = -20, 00:45 vs 00:00 = +45."""
+    return ((v - ref + 720) % DAY_MIN) - 720
+
+
+def on_axis(habit: dict[str, Any], v: float) -> float:
+    """A value as a number that compares and averages correctly. Times become minutes on a
+    continuous axis around the target (with a midnight target: 00:45 -> 45, 23:40 -> -20), so
+    "before" means smaller across midnight. Untargeted times centre on midnight. Everything else
+    is unchanged. Charts label the axis back as clock times (mod 24h)."""
+    if habit["kind"] != "time":
+        return v
+    ref = habit["target"] if habit.get("target") is not None else 0.0
+    return ref + rel_minutes(v, ref)
+
+
+def parse_clock(text: str) -> float:
+    """'23:30', '2330', '11:30pm', '11pm', '12:45am', '0:45', '7' -> minutes after midnight.
+    12am = midnight, 12pm = noon."""
+    s = text.strip().lower().replace(".", ":").replace(" ", "")
+    m = re.fullmatch(r"(\d{1,2})(?::?(\d{2}))?(am|pm)?", s)
+    if not m:
+        raise HabitError(f"not a time of day: {text!r} (try 23:30, 11:30pm or 00:45)")
+    h, mm, ap = int(m.group(1)), int(m.group(2) or 0), m.group(3)
+    if ap:
+        if not 1 <= h <= 12:
+            raise HabitError(f"not a time of day: {text!r}")
+        h = (h % 12) + (12 if ap == "pm" else 0)
+    if h == 24 and mm == 0:
+        h = 0
+    if not (0 <= h <= 23 and 0 <= mm <= 59):
+        raise HabitError(f"not a time of day: {text!r}")
+    return float(h * 60 + mm)
+
+
+def fmt_clock(minutes: float) -> str:
+    m = int(round(minutes)) % DAY_MIN
+    return f"{m // 60:02d}:{m % 60:02d}"
 
 
 class HabitError(ValueError):
@@ -49,7 +101,7 @@ class Ambiguous(HabitError):
 
 
 # -- habits ------------------------------------------------------------------------------------
-HABIT_FIELDS = ("name", "kind", "unit", "aggregate", "goal", "target", "period", "days", "scale_max", "category",
+HABIT_FIELDS = ("name", "kind", "unit", "aggregate", "goal", "target", "partial", "partial_label", "period", "days", "scale_max", "category",
                 "color", "aliases", "description", "sort", "archived")
 
 
@@ -69,7 +121,7 @@ def clean_habit(values: dict[str, Any], existing: dict[str, Any] | None = None) 
         # changing what the numbers mean would make old entries wrong
         if {existing["kind"], kind} - {"count", "amount"}:
             raise HabitError(f"can't change a {existing['kind']} habit into a {kind} habit once it has entries")
-    h["unit"] = "" if kind in ("check", "scale") else ("min" if kind == "duration" else str(h.get("unit") or "").strip()[:20])
+    h["unit"] = "" if kind in ("check", "scale", "time") else ("min" if kind == "duration" else str(h.get("unit") or "").strip()[:20])
     agg = h.get("aggregate") or DEFAULT_AGGREGATE[kind]
     if "kind" in values and "aggregate" not in values and not existing:
         agg = DEFAULT_AGGREGATE[kind]
@@ -79,6 +131,8 @@ def clean_habit(values: dict[str, Any], existing: dict[str, Any] | None = None) 
         agg = "sum"
     if kind == "scale" and agg == "sum":
         agg = "avg"
+    if kind == "time" and agg in ("sum", "max"):
+        agg = "last"  # a day has one bedtime: adding times up means nothing
     h["aggregate"] = agg
     period = h.get("period") or "day"
     if period not in PERIODS:
@@ -111,9 +165,34 @@ def clean_habit(values: dict[str, Any], existing: dict[str, Any] | None = None) 
                 raise HabitError(f"a done/not-done habit can be done at most {most} time(s) a {period}")
         if kind == "scale" and not (goal == "at_most" and target == 0) and not 1 <= target <= scale_max:
             raise HabitError(f"a rating target must be between 1 and {scale_max}")
-        if goal == "at_least" and target == 0:
+        if kind == "time":
+            if target >= DAY_MIN:
+                raise HabitError("a time target is minutes after midnight, 0 to 1439 (00:00 to 23:59)")
+        elif goal == "at_least" and target == 0:
             raise HabitError("'at least 0' is always met: give a target above 0, or set the goal to 'none'")
     h["target"] = target
+    # the looser second threshold: reaching it (but not the target) is "partly met"
+    partial = h.get("partial")
+    if partial is None or goal == "none" or (kind == "check" and period == "day"):
+        partial = None
+    else:
+        partial = float(partial)
+        if kind == "time":
+            if not 0 <= partial < DAY_MIN:
+                raise HabitError("a time threshold is 00:00 to 23:59")
+            looser = rel_minutes(partial, target) * (1 if goal == "at_most" else -1)
+        else:
+            if not 0 <= partial <= MAX_VALUE:
+                raise HabitError("the partly-met threshold must be 0 or more")
+            looser = (partial - target) * (1 if goal == "at_most" else -1)
+        if looser <= 0:
+            side = "above" if goal == "at_most" else "below"
+            if kind == "time":
+                side = "later than" if goal == "at_most" else "earlier than"
+            raise HabitError(f"the partly-met threshold has to be {side} the target (it's the looser one)")
+    h["partial"] = partial
+    label = re.sub(r"\s+", " ", str(h.get("partial_label") or "")).strip()[:40]
+    h["partial_label"] = label if partial is not None else ""
     days = int(h.get("days") if h.get("days") is not None else ALL_DAYS)
     if not 1 <= days <= ALL_DAYS:
         raise HabitError("pick at least one weekday")
@@ -161,9 +240,9 @@ def create_habit(store: Store, values: dict[str, Any], *, today: date | None = N
     if "sort" not in values:
         h["sort"] = ((store.one("SELECT MAX(sort) AS m FROM habits") or {}).get("m") or 0) + 1
     hid = store.x(
-        "INSERT INTO habits(name, kind, unit, aggregate, goal, target, period, days, scale_max, category, color, aliases,"
-        " description, sort, archived, demo, start_date, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-        (h["name"], h["kind"], h["unit"], h["aggregate"], h["goal"], h["target"], h["period"], h["days"], h["scale_max"],
+        "INSERT INTO habits(name, kind, unit, aggregate, goal, target, partial, partial_label, period, days, scale_max, category, color, aliases,"
+        " description, sort, archived, demo, start_date, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        (h["name"], h["kind"], h["unit"], h["aggregate"], h["goal"], h["target"], h["partial"], h["partial_label"], h["period"], h["days"], h["scale_max"],
          h["category"], h["color"], json.dumps(h["aliases"]), h["description"], h["sort"], int(h["archived"]), int(demo),
          iso(today or date.today()), now()),
     )
@@ -178,9 +257,9 @@ def update_habit(store: Store, hid: int, values: dict[str, Any]) -> dict[str, An
     h = clean_habit(values, existing)
     _check_alias_clash(store, h, hid)
     store.x(
-        "UPDATE habits SET name=?, kind=?, unit=?, aggregate=?, goal=?, target=?, period=?, days=?, scale_max=?, category=?,"
+        "UPDATE habits SET name=?, kind=?, unit=?, aggregate=?, goal=?, target=?, partial=?, partial_label=?, period=?, days=?, scale_max=?, category=?,"
         " color=?, aliases=?, description=?, sort=?, archived=? WHERE id=?",
-        (h["name"], h["kind"], h["unit"], h["aggregate"], h["goal"], h["target"], h["period"], h["days"], h["scale_max"],
+        (h["name"], h["kind"], h["unit"], h["aggregate"], h["goal"], h["target"], h["partial"], h["partial_label"], h["period"], h["days"], h["scale_max"],
          h["category"], h["color"], json.dumps(h["aliases"]), h["description"], h["sort"], int(h["archived"]), hid),
     )
     return store.habit(hid)  # type: ignore[return-value]
@@ -257,6 +336,8 @@ def parse_value(habit: dict[str, Any], text: str | float | int | None) -> float:
     if text is None or (isinstance(text, str) and not text.strip()):
         if habit["kind"] == "scale":
             raise HabitError(f"{habit['name']} needs a rating from 1 to {habit['scale_max']}")
+        if habit["kind"] == "time":
+            raise HabitError(f"{habit['name']} needs a time of day, like 23:30")
         if habit["kind"] in ("amount", "duration"):
             raise HabitError(f"{habit['name']} needs a value" + (f" in {habit['unit']}" if habit["unit"] else ""))
         return 1.0
@@ -268,6 +349,8 @@ def parse_value(habit: dict[str, Any], text: str | float | int | None) -> float:
             return 1.0
         if s in ("n", "no", "not", "false", "0", "undone"):
             return 0.0
+    if habit["kind"] == "time":
+        return parse_clock(s)
     if habit["kind"] == "duration":
         return parse_duration(s)
     m = re.match(r"^\s*(-?\d+(?:[.,]\d+)?)\s*(?:/\s*\d+)?\s*[a-z%]*", s)
@@ -285,6 +368,9 @@ def check_value(habit: dict[str, Any], value: float, mode: str) -> float:
             raise HabitError(f"{habit['name']} is done or not done (1 or 0)")
         if mode == "add" and value == 0:
             raise HabitError(f"to un-do {habit['name']}, set it to 0 or delete the entry")
+    elif kind == "time":
+        if not 0 <= value < DAY_MIN:
+            raise HabitError(f"{habit['name']} is a time of day (00:00 to 23:59)")
     elif kind == "scale":
         if not (1 <= value <= habit["scale_max"]) and not (mode == "set" and value == 0):
             raise HabitError(f"{habit['name']} is a rating from 1 to {habit['scale_max']}")
@@ -304,6 +390,8 @@ def log(store: Store, habit: dict[str, Any], value: float | None = None, *, day:
     """Add an entry (mode 'add'), or replace the day's entries with one value (mode 'set'; 0 on a
     summed habit clears the day). A done/not-done habit is done at most once a day: adding it
     again keeps the existing entry. Returns {entry, created, removed, day_value}."""
+    if habit["kind"] == "time":
+        mode = "set"  # one time a day: logging again replaces it
     if mode not in ("add", "set"):
         raise HabitError("mode must be add or set")
     if source not in SOURCES:
@@ -386,6 +474,8 @@ def combine(habit: dict[str, Any], values: list[float]) -> float | None:
     agg = habit["aggregate"]
     if agg == "sum":
         return float(sum(values))
+    if habit["kind"] == "time" and agg == "avg":
+        return sum(on_axis(habit, v) for v in values) / len(values) % DAY_MIN  # averaged across midnight
     if agg == "avg":
         return sum(values) / len(values)
     if agg == "max":
@@ -408,9 +498,12 @@ def fmt_duration(minutes: float) -> str:
 
 
 def fmt_number(v: float) -> str:
+    """1,986 (whole from 1,000), 152.4 (one place from 100), 72.45."""
+    places = 0 if abs(v) >= 1000 else 1 if abs(v) >= 100 else 2
+    v = round(v, places)
     if v == int(v):
         return f"{int(v):,}"
-    return f"{v:,.2f}".rstrip("0").rstrip(".")
+    return f"{v:,.{places}f}".rstrip("0").rstrip(".")
 
 
 def fmt_value(habit: dict[str, Any], v: float | None, *, unit: bool = True) -> str:
@@ -419,6 +512,8 @@ def fmt_value(habit: dict[str, Any], v: float | None, *, unit: bool = True) -> s
     k = habit["kind"]
     if k == "duration":
         return fmt_duration(v)
+    if k == "time":
+        return fmt_clock(v)
     if k == "check":
         return "done" if v else "not done"
     if k == "scale":
@@ -438,9 +533,53 @@ def describe_target(habit: dict[str, Any]) -> str:
         base = "every day" if habit["period"] == "day" else f"{int(t)} time{'s' if t != 1 else ''} {per}"
         if habit["goal"] == "at_most":
             base = f"at most {int(t)} time{'s' if t != 1 else ''} {per}" if t else f"never ({per})"
+    elif habit["kind"] == "time":
+        word = "by" if habit["goal"] == "at_most" else "not before"
+        base = f"{word} {fmt_clock(t)}" + (" every day" if habit["period"] == "day" else f" on average, {per}")
     else:
         word = "at least" if habit["goal"] == "at_least" else "at most"
         base = f"{word} {fmt_value(habit, t)} {per}"
     if habit["period"] == "day" and habit["days"] != ALL_DAYS:
         base += f" ({days_mask_words(habit['days'])})"
+    if habit.get("partial") is not None:
+        base += f" ({partial_words(habit)})"
     return base
+
+
+def partial_words(habit: dict[str, Any]) -> str:
+    """'within 30 min: by 00:30', 'under maintenance: at most 2,500 kcal', 'partly: 2 times'."""
+    p = habit["partial"]
+    label = habit.get("partial_label") or "partly met"
+    if habit["kind"] == "time":
+        word = "by" if habit["goal"] == "at_most" else "not before"
+        return f"{label}: {word} {fmt_clock(p)}"
+    if habit["kind"] == "check":
+        return f"{label}: {int(p)} time{'s' if p != 1 else ''}"
+    word = "at least" if habit["goal"] == "at_least" else "at most"
+    return f"{label}: {word} {fmt_value(habit, p)}"
+
+
+def margin_words(habit: dict[str, Any], margin: float | None) -> str:
+    """How far a value beat (+) or missed (-) the target, in words: '20m early', '45m late',
+    '150 kcal under', '300 kcal over', '2 short', 'on target'."""
+    if margin is None or habit.get("target") is None or habit["goal"] == "none":
+        return ""
+    if abs(margin) < 1e-9:
+        return "right on target" if habit["kind"] != "time" else "right on time"
+    good = margin > 0
+    size = abs(margin)
+    size = round(size) if size >= 10 else round(size, 1)
+    if not size:
+        return "right on target" if habit["kind"] != "time" else "right on time"
+    if habit["kind"] == "time":
+        early = good if habit["goal"] == "at_most" else not good
+        return f"{fmt_duration(size)} {'early' if early else 'late'}"
+    if habit["kind"] == "check":
+        amount = f"{fmt_number(size)} time{'s' if size != 1 else ''}"
+    elif habit["kind"] == "scale":
+        amount = f"{fmt_number(round(size, 1))} point{'s' if size != 1 else ''}"
+    else:
+        amount = fmt_value(habit, size)
+    if habit["goal"] == "at_most":
+        return f"{amount} {'under' if good else 'over'}"
+    return f"{amount} {'over' if good else 'short'}"

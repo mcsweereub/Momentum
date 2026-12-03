@@ -1,6 +1,6 @@
 import { useState, type KeyboardEvent } from "react";
 import { ChartTip, useWidth } from "./hooks";
-import { axisFormatter, columnPath, compact, niceTicks, textWidth, type Unit } from "./scale";
+import { axisFormatter, clockTicks, columnPath, compact, niceTicks, textWidth, type Unit } from "./scale";
 
 export interface ColumnSeries {
   id: string;
@@ -57,7 +57,7 @@ export function ColumnChart({
   const nets = (net ?? []).filter((v): v is number => v != null);
   const hi = Math.max(0, ...up, ...nets, ...refs.map((r) => r.value));
   const lo = Math.min(0, ...down.map((d) => -d), ...nets);
-  const ticks = niceTicks(lo, hi, height >= 220 ? 5 : 3);
+  const ticks = (unit === "clock" ? clockTicks : niceTicks)(lo, hi, height >= 220 ? 5 : 3);
   const fmtAxis = axisFormatter(ticks, unit);
   const y0 = ticks[0];
   const y1 = ticks[ticks.length - 1];

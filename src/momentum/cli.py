@@ -102,7 +102,7 @@ def describe_result(r: dict[str, Any], today: date) -> str:
         what = f"{h['name']} was already done{when}"
     elif h["kind"] == "check":
         what = f"Logged {h['name']}: done{when}"
-    elif h["kind"] == "scale":
+    elif h["kind"] in ("scale", "time"):
         what = f"Logged {h['name']}: {H.fmt_value(h, r['value'])}{when}"
     else:
         what = f"Logged {h['name']} +{H.fmt_value(h, r['value'])}{when}"
@@ -110,7 +110,15 @@ def describe_result(r: dict[str, Any], today: date) -> str:
     if day != today.isoformat() and h["period"] == "day":
         progress = progress.replace(" today", " that day")
     state = card["period"]["state"] if card["period"] else ""
-    flag = "" if h["goal"] == "none" else {"met": " (target met)", "missed": " (over the limit)" if h["goal"] == "at_most" else ""}.get(state, "")
+    flag = ""
+    if h["goal"] != "none":
+        flag = {"met": " (target met)", "partial": f" (partly met: {h.get('partial_label') or 'close'})",
+                "missed": " (over the limit)" if h["goal"] == "at_most" and h["kind"] != "time" else " (missed)"}.get(state, "")
+    how = card.get("how_well") or ""
+    if how and state != "partial":
+        flag += f", {how}"
+    elif how:
+        flag = f" (partly met: {how})"
     streak = f", streak {card['streak']} {D.period_noun(h['period'], card['streak'])}" if card["streak"] > 1 else ""
     eid = f" [entry {r['entry']['id']}]" if r.get("entry") else ""
     return f"{what} -> {progress}{flag}{streak}.{eid}"
@@ -291,7 +299,9 @@ def cmd_undo(args: argparse.Namespace) -> int:
 
 
 # -- habits ------------------------------------------------------------------------------------------
-def _habit_values(args: argparse.Namespace, kind_hint: str | None) -> dict[str, Any]:
+def _habit_values(args: argparse.Namespace, kind_hint: str | None, goal_hint: str | None = None) -> dict[str, Any]:
+    """Options -> habit values. `--target` keeps an edited habit's direction (at most stays at most);
+    for a time of day it means "by this time"."""
     v: dict[str, Any] = {}
     if args.template:
         t = template(args.template)
@@ -314,6 +324,8 @@ def _habit_values(args: argparse.Namespace, kind_hint: str | None) -> dict[str, 
     kind = v.get("kind") or kind_hint or "check"
 
     def amount(s: str) -> float:
+        if kind == "time":
+            return H.parse_clock(s)
         return H.parse_duration(s) if kind == "duration" else H.parse_value({"kind": "amount", "name": "target", "unit": ""}, s)
 
     if args.no_target:
@@ -321,7 +333,14 @@ def _habit_values(args: argparse.Namespace, kind_hint: str | None) -> dict[str, 
     elif args.at_most is not None:
         v["goal"], v["target"] = "at_most", amount(args.at_most)
     elif args.target is not None:
-        v["goal"], v["target"] = "at_least", amount(args.target)
+        keep = goal_hint if goal_hint in ("at_least", "at_most") else None
+        v["goal"], v["target"] = keep or ("at_most" if kind == "time" else "at_least"), amount(args.target)
+    if args.no_partial:
+        v["partial"] = None
+    elif args.partial is not None:
+        v["partial"] = amount(args.partial)
+    if args.partial_label is not None:
+        v["partial_label"] = args.partial_label
     if args.alias:
         v["aliases"] = list(v.get("aliases") or []) + args.alias
     return v
@@ -342,7 +361,7 @@ def cmd_add_habit(args: argparse.Namespace) -> int:
 def cmd_edit_habit(args: argparse.Namespace) -> int:
     store = _store(args)
     h = H.find_habit(store, args.habit)
-    values = _habit_values(args, h["kind"])
+    values = _habit_values(args, h["kind"], h["goal"])
     if args.alias:
         values["aliases"] = h["aliases"] + args.alias
     if args.remove_alias:
@@ -456,9 +475,12 @@ def build_parser() -> argparse.ArgumentParser:
         p.add_argument("--kind", choices=H.KINDS)
         p.add_argument("--unit")
         g = p.add_mutually_exclusive_group()
-        g.add_argument("--target", help="at least this much per period (durations: 20m, 1h30)")
+        g.add_argument("--target", help="at least this much per period (durations: 20m, 1h30; times: by 23:30)")
         g.add_argument("--at-most", help="no more than this per period")
         g.add_argument("--no-target", action="store_true", help="just track it")
+        p.add_argument("--partial", help="a looser second threshold that counts as partly met (bed by 00:30; under 2500 kcal)")
+        p.add_argument("--partial-label", help="what partly met means, e.g. \"under maintenance\" or \"within 30 min\"")
+        p.add_argument("--no-partial", action="store_true", help="remove the partly-met threshold")
         p.add_argument("--per", choices=H.PERIODS, help="the target's period (default day)")
         p.add_argument("--agg", choices=H.AGGREGATES, help="how a day's entries combine (default: sum; ratings avg)")
         p.add_argument("--days-due", help="daily habits: mon,wed,fri | weekdays | weekends")
