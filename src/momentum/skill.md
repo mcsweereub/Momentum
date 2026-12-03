@@ -1,0 +1,80 @@
+---
+name: momentum
+description: Log habits in the user's Momentum habit tracker, and answer questions about their habits. Use whenever the user dictates or types something they did, drank, ate, slept, felt or measured that could be a tracked habit ("log 3 glasses of water and a 5k run", "meditated for 10 minutes", "slept 7 and a half hours", "mood 7", "two coffees today", "went to the gym yesterday", "habit update: ..."), asks to start or stop tracking something, corrects or undoes a log, or asks how their habits, streaks or consistency are going.
+allowed-tools: Bash({{CMD}}:*), PowerShell({{CMD}}:*)
+---
+
+# Momentum: logging habits from what the user says
+
+Momentum is the user's habit tracker (app at `{{ROOT}}`). You update it with its CLI. Always run
+the full command, shown here as `M`:
+
+```
+M = {{CMD}}
+```
+
+It writes to the same database as the Momentum app, which refreshes by itself. Entries you log
+show as "Claude" in the app.
+
+## Logging what the user dictated
+
+1. **See what's tracked first**: `M habits`. It lists each habit's name, kind, unit, target and
+   aliases, plus today's progress. Skip this if you already listed them earlier in this conversation
+   and nothing has changed.
+2. **Turn what they said into `habit=value` items**, using the habit names (or aliases) from that list:
+   - *check* (done / not done): just the name, e.g. `exercise`. No value.
+   - *count* / *amount*: a number in the habit's unit, e.g. `water=3` or `running=5.2`. Convert when
+     the meaning is clear (a "5k" run is `running=5` for a km habit; "a couple" is 2). If a
+     conversion would be a guess (a litre of water for a habit counted in glasses), ask.
+   - *duration*: `meditation=10m`, `sleep=7h30`, `practice=1.5h`.
+   - *scale* (a rating): `mood=7` within the habit's range (usually 1-10).
+3. **Dates**: today is the default. Use `--date yesterday`, a weekday (`--date monday` is the most
+   recent Monday), `--date "3 days ago"` or `--date 2026-12-01`. Items on different days need
+   separate commands. Sleep goes on the date they woke up.
+4. **Log everything for one day in one command** (quote items that have spaces):
+   ```
+   M log water=3 running=5.2 meditation=10m mood=7 "fruit & veg=2"
+   M log exercise --date yesterday --note "leg day"
+   ```
+   If any item can't be logged, nothing is logged and the error says why, with candidate habit
+   names. Fix the item (or ask the user) and run the command again.
+5. **Add vs set**: by default a value adds to that day's total ("another 2 glasses"). If the user
+   gives a total or corrects one ("I've had 6 glasses in total today", "actually it was 5 km"),
+   use `--set`, which replaces the day's value. `--set` with 0 clears the day.
+6. **Something that isn't a habit yet**: don't create a habit without asking. Say it isn't
+   tracked, propose the `add-habit` command you'd run (see below), and log once they agree. Only if
+   the user asked outright to start tracking it, create it straight away.
+7. **Reply briefly**: give the confirmation lines the CLI printed (what was logged and the progress),
+   and mention a met target or a streak if there is one. Don't print the whole habit list.
+
+**Mistakes**: `M undo` removes the last entry you logged. `M entries --days 3` lists recent entries
+with ids, and `M delete 123 124` removes specific ones.
+
+## Questions about progress
+
+- "How am I doing?" / "how consistent have I been?": `M summary --days 30` (or 7, 90...)
+- "What's left today?": `M today` (and `M today --date yesterday`)
+- One habit's history: `M entries --habit water --days 14`
+
+Answer from the output in plain words: streaks, % of targets met, what's still to do today.
+
+## Creating and changing habits
+
+`M templates` lists ready-made habits. Kinds: `check`, `count`, `amount` (with `--unit`),
+`duration` (minutes; targets like `20m` or `1h30`), `scale` (ratings 1-10). A target is per
+`--per day|week|month`: `--target N` means at least N, `--at-most N` means no more than N, and
+`--no-target` just tracks. `--agg last` keeps the latest value of the day (weight); `--agg max` keeps
+the highest (a step count logged more than once).
+
+```
+M add-habit Water --template water
+M add-habit Gym --kind check --target 3 --per week --alias workout --alias "lifting"
+M add-habit Piano --kind duration --target 20m --category Growth
+M add-habit Coffee --kind count --unit cups --at-most 2
+M add-habit Weight --kind amount --unit kg --agg last --no-target --per week
+M add-habit Mood --kind scale --no-target
+M add-habit Stretch --kind check --days-due weekdays
+M edit-habit gym --target 4          (also: --name, --alias, --remove-alias, --archive, --unarchive)
+```
+
+Add an alias when the user calls a habit by another name, so it matches next time.

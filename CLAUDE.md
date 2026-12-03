@@ -1,0 +1,51 @@
+# Momentum
+
+Habit tracker: habits of five kinds (check, count, amount, duration, scale) with at-least / at-most /
+no targets per day, week or month; streaks and consistency over time. One module of the user's hub
+(see ../TheInformantGUI/CLAUDE.md for the hub design: pywebview + React + FastAPI, hub contract v1).
+It must work both standalone (`momentum-gui`) and as a hub tab (`manifest.json`, `MomentumModule`).
+Sibling apps with the same structure: ../Finigan (the template for this one), ../Dealer.
+
+The user logs habits by dictating to Claude Code, which runs the `momentum` CLI (the skill is
+`src/momentum/skill.md`, installed with `momentum install-skill`). If the user asks you to log a
+habit while working in this repo, use the CLI the same way: `uv run momentum --source claude log ...`.
+
+## Rules
+- Keep `hubcontract.py` identical in behaviour to TheInformantGUI's copy, with no momentum imports:
+  it moves into a shared hub-kit package later.
+- The session token is never optional (create_app needs one; tests use conftest TOKEN/AUTH) and is
+  only accepted as the X-Hub-Token header. CORS/framing only for explicit origins (HUB_ORIGIN, --dev).
+- Every entry write goes through `habits.log` / `update_entry` / `delete_entry` (the API, the CLI and
+  demo data alike). Don't insert entries anywhere else: those functions hold the value rules (check =
+  once a day, counts whole, ratings in range, no future dates, set 0 clears the day).
+- Progress has one definition: `analytics.evaluate()` (day values, a state per period, streaks,
+  consistency, rolling). Today, a habit's page, Progress and the CLI summary all build on it. Don't
+  compute streaks or consistency a second way in a new endpoint or in the UI.
+- The CLI and the API write the same SQLite file concurrently: keep WAL, the busy timeout, and the
+  revision triggers (the UI polls `/api/status` and reloads when `revision` changes). A multi-item
+  `log`/`batch` is all-or-nothing: resolve and check every item before writing, inside one transaction.
+- The skill's contract with Claude: the command prefix is `uv run -q --project <repo> momentum --source
+  claude` (allowed-tools matches it), output is plain ASCII-safe text, errors go to stderr with exit 2
+  and list candidate habit names. Keep `momentum habits` showing names, kinds, units, targets and
+  aliases: Claude maps what was said from it. Claude must ask before creating a habit (skill step 6).
+  If you change CLI options or output, update skill.md and tests/test_cli.py together, then re-run
+  `uv run momentum install-skill` so the installed copy matches.
+- Habit names and aliases are unique across habits, case-insensitively (`_check_alias_clash`), so a
+  spoken name maps to one habit. Matching order is in `habits.find_habit`; ambiguity is an error, never
+  a guess.
+- Dates are local calendar dates (YYYY-MM-DD). Functions take `today` so tests pin it (conftest TODAY
+  = Thursday 2026-12-03); the API takes a `today` callable.
+- Demo data must always be labelled as demo in the UI and is only loadable with no habits.
+- Charts (ui/src/charts): each habit keeps its palette slot (`habit.color`) everywhere; no dual axes;
+  every ChartCard gets a table view; status carries a symbol/word, not colour alone; measures (weight,
+  ratings) are lines on a fitted axis, not columns from zero. Text uses text tokens, never series colours.
+- Colours come from tokens: `--mom-*` map from the hub theme's `--hub-*` (styles.css, src/theme.ts).
+  UI styles stay scoped under `.mom`. No global CSS, and no router that touches the URL.
+
+## Checks
+- `uv run pytest`, `uv run ruff check src tests`; UI: `cd ui; npm run build` (runs tsc).
+  Node is at `C:\Program Files\nodejs` (on the PowerShell PATH, not Git Bash).
+- Visual check: `HUB_TOKEN=<16+ chars> uv run momentum-api --port 8823 --db <scratch>.sqlite3`, POST
+  /api/demo, then screenshot `http://127.0.0.1:8823/#token=...&view=X` (X = today, progress, habit:1...)
+  with headless Edge. CLI against the same scratch file: `uv run momentum --db <scratch>.sqlite3 ...`.
+  Never point experiments at the user's .momentum_data.

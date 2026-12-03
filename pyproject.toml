@@ -1,0 +1,35 @@
+[project]
+name = "momentum"
+version = "0.1.0"
+description = "Habit tracker: track anything (done/not done, counts, amounts, durations, ratings), see streaks and consistency over time. Local API + UI, standalone or as a hub module, with a CLI that Claude Code uses to log what you dictate."
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.115",
+    "httpx>=0.28.1",
+    "pywebview>=5.3",
+    "uvicorn>=0.32",
+]
+
+[project.scripts]
+momentum = "momentum.cli:main"
+momentum-api = "momentum.api.serve:main"
+momentum-gui = "momentum.desktop:main"
+
+[build-system]
+requires = ["uv_build>=0.11.14,<0.12.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "ruff>=0.17.6",
+]
+
+[tool.ruff]
+line-length = 110
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "B", "I", "UP"]
+ignore = ["E501", "B008"]
