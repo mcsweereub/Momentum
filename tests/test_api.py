@@ -72,11 +72,12 @@ def test_validation_errors_are_readable(client):
 
 def test_demo_load_and_clear(client):
     r = client.post("/api/demo", headers=AUTH)
-    assert r.status_code == 200 and r.json()["habits"] == 10 and r.json()["entries"] > 1000
+    assert r.status_code == 200 and r.json()["habits"] == 11 and r.json()["entries"] > 1000
     s = client.get("/api/status", headers=AUTH).json()
     assert s["demo"] is True
     assert client.post("/api/demo", headers=AUTH).status_code == 409
     p = client.get("/api/progress", params={"date_from": "2026-07-07"}, headers=AUTH).json()
     assert p["consistency"]["pct"] is not None and len(p["weeks"]) > 20
-    assert client.delete("/api/demo", headers=AUTH).json()["habits_removed"] == 10
+    assert client.delete("/api/demo", headers=AUTH).json()["habits_removed"] == 11
+    assert client.get("/api/breaks", headers=AUTH).json()["breaks"] == []
     assert client.get("/api/status", headers=AUTH).json()["habits"] == 0

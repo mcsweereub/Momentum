@@ -2,10 +2,10 @@
 
 export type Kind = "check" | "count" | "amount" | "duration" | "scale" | "time";
 export type Aggregate = "sum" | "avg" | "last" | "max";
-export type Goal = "at_least" | "at_most" | "none";
+export type Goal = "at_least" | "at_most" | "between" | "none";
 export type Period = "day" | "week" | "month";
-export type Source = "app" | "claude" | "cli" | "demo";
-export type State = "met" | "partial" | "missed" | "pending" | "rest" | "none" | "before";
+export type Source = "app" | "claude" | "cli" | "import" | "demo";
+export type State = "met" | "partial" | "missed" | "pending" | "rest" | "away" | "none" | "before";
 
 export interface Habit {
   id: number;
@@ -15,8 +15,11 @@ export interface Habit {
   aggregate: Aggregate;
   goal: Goal;
   target: number | null;
+  target_hi: number | null;
   partial: number | null;
   partial_label: string;
+  caveat: string;
+  derive: { type: "sleep"; bed: number; wake: number } | null;
   period: Period;
   days: number;
   scale_max: number;
@@ -52,6 +55,8 @@ export interface Entry {
   value: number;
   note: string;
   source: Source;
+  tags?: string[];
+  auto?: boolean;
   created_at: string;
 }
 
@@ -81,6 +86,8 @@ export interface Card {
   recent: { start: string; label: string; state: State; value: number | null }[];
   entries: Entry[];
   entries_total?: number;
+  away: string | null;
+  since_slip: number | null;
 }
 
 export interface Consistency {
@@ -104,8 +111,12 @@ export interface HabitStats {
   target_words: string;
   range: { from: string; to: string };
   started: string;
-  days: { date: string; value: number | null; x?: number | null; margin?: number | null; state: State | null }[];
+  days: { date: string; value: number | null; x?: number | null; margin?: number | null; state: State | null; away?: string | null }[];
   partial_x?: number | null;
+  hi_x?: number | null;
+  trend: Trend | null;
+  breaks: Break[];
+  since_slip: number | null;
   periods: PeriodRow[];
   rolling_window: number;
   streak: { current: number; best: number; unit: string };
@@ -152,6 +163,72 @@ export interface Status {
 
 export interface Settings {
   week_start: "mon" | "sun";
+  review_dismissed: string;
+}
+
+export interface Trend {
+  from: string;
+  to: string;
+  start_value: number;
+  end_value: number;
+  per_week: number;
+  words: string;
+  projected: string | null;
+}
+
+export interface Break {
+  id: number;
+  first_day: string;
+  last_day: string;
+  kind: "vacation" | "sick" | "other";
+  label: string;
+  habits: number[];
+  demo: boolean;
+  words?: string;
+}
+
+export interface Routine {
+  id: number;
+  name: string;
+  aliases: string[];
+  items: { habit_id: number; value: string | null }[];
+  done?: boolean;
+}
+
+export interface Review {
+  week_start: string;
+  week_end: string;
+  label: string;
+  due: boolean;
+  dismissed: boolean;
+  gaps: { habit: Habit; days: string[]; week: boolean }[];
+  missing_days: number;
+}
+
+export interface Insight {
+  words: string;
+  lag: number;
+  yes: number;
+  no: number;
+  n_yes: number;
+  n_no: number;
+  strength: number;
+  how: "mean" | "rate";
+  factor: { type: "habit" | "tag"; id?: number; name: string };
+  outcome: { id: number; name: string; color: number };
+}
+
+export interface QuickResult {
+  items: { habit: string; habit_id?: number; value: string | null; piece: string; routine?: boolean }[];
+  problems: string[];
+  logged: { habit: string; date: string; value?: string }[];
+}
+
+export interface ImportResult {
+  rows: number;
+  items: number;
+  logged: number;
+  preview: { habit: string; date: string; value: string }[];
 }
 
 export interface Template extends HabitInput {

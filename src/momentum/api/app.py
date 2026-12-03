@@ -10,14 +10,14 @@ from typing import Any, Literal
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
-from .. import APP_ID, analytics, demo
+from .. import APP_ID, analytics, demo, quick, transfer
 from .. import habits as H
 from ..hubcontract import HubGuard, SecurityHeaders
-from ..store import Store
+from ..store import Store, decode_entry
 from ..templates import TEMPLATES
 
 DATE_RX = r"^\d{4}-\d{2}-\d{2}$"
@@ -27,13 +27,22 @@ class Strict(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+class DeriveIn(Strict):
+    type: Literal["sleep"] = "sleep"
+    bed: int
+    wake: int
+
+
 class HabitIn(Strict):
     name: str = Field(min_length=1, max_length=60)
     kind: Literal["check", "count", "amount", "duration", "scale", "time"] = "check"
     unit: str = Field(default="", max_length=20)
     aggregate: Literal["sum", "avg", "last", "max"] | None = None
-    goal: Literal["at_least", "at_most", "none"] = "at_least"
+    goal: Literal["at_least", "at_most", "between", "none"] = "at_least"
     target: float | None = Field(default=None, ge=0, le=1e9)
+    target_hi: float | None = Field(default=None, ge=0, le=1e9)
+    caveat: str = Field(default="", max_length=200)
+    derive: DeriveIn | None = None
     partial: float | None = Field(default=None, ge=0, le=1e9)
     partial_label: str | None = Field(default=None, max_length=40)
     period: Literal["day", "week", "month"] = "day"
@@ -50,8 +59,11 @@ class HabitPatch(Strict):
     kind: Literal["check", "count", "amount", "duration", "scale", "time"] | None = None
     unit: str | None = Field(default=None, max_length=20)
     aggregate: Literal["sum", "avg", "last", "max"] | None = None
-    goal: Literal["at_least", "at_most", "none"] | None = None
+    goal: Literal["at_least", "at_most", "between", "none"] | None = None
     target: float | None = Field(default=None, ge=0, le=1e9)
+    target_hi: float | None = Field(default=None, ge=0, le=1e9)
+    caveat: str | None = Field(default=None, max_length=200)
+    derive: DeriveIn | None = None
     partial: float | None = Field(default=None, ge=0, le=1e9)
     partial_label: str | None = Field(default=None, max_length=40)
     period: Literal["day", "week", "month"] | None = None
@@ -74,6 +86,7 @@ class EntryIn(Strict):
     date: str | None = Field(default=None, pattern=DATE_RX)
     note: str = Field(default="", max_length=500)
     mode: Literal["add", "set"] = "add"
+    tags: list[str] = Field(default_factory=list, max_length=8)
 
 
 class EntryPatch(Strict):
@@ -84,6 +97,47 @@ class EntryPatch(Strict):
 
 class SettingsIn(Strict):
     week_start: Literal["mon", "sun"] | None = None
+    review_dismissed: str | None = Field(default=None, pattern=r"^(\d{4}-\d{2}-\d{2})?$")
+
+
+class BreakIn(Strict):
+    first_day: str = Field(pattern=DATE_RX)
+    last_day: str = Field(pattern=DATE_RX)
+    kind: Literal["vacation", "sick", "other"] = "vacation"
+    label: str = Field(default="", max_length=60)
+    habits: list[int] = Field(default_factory=list, max_length=100)
+
+
+class RoutineItemIn(Strict):
+    habit_id: int
+    value: str | None = Field(default=None, max_length=20)
+
+
+class RoutineIn(Strict):
+    name: str = Field(min_length=1, max_length=60)
+    aliases: list[str] = Field(default_factory=list, max_length=12)
+    items: list[RoutineItemIn] = Field(min_length=1, max_length=30)
+
+
+class DayIn(Strict):
+    date: str | None = Field(default=None, pattern=DATE_RX)
+
+
+class QuickIn(Strict):
+    text: str = Field(min_length=1, max_length=500)
+    date: str | None = Field(default=None, pattern=DATE_RX)
+    dry_run: bool = False
+    tags: list[str] = Field(default_factory=list, max_length=8)
+
+
+class ImportIn(Strict):
+    csv: str = Field(min_length=1, max_length=5_000_000)
+    habit: str | None = Field(default=None, max_length=60)
+    date_col: str | None = Field(default=None, max_length=60)
+    value_col: str | None = Field(default=None, max_length=60)
+    habit_col: str | None = Field(default=None, max_length=60)
+    mode: Literal["add", "set"] = "set"
+    dry_run: bool = False
 
 
 def _day(s: str | None, default: date) -> date:
@@ -178,6 +232,8 @@ def create_app(store: Store, *, token: str, origins: list[str] | None = None, do
         if values.get("goal") == "none":
             values["target"] = None
             values["partial"] = None
+        if values.get("goal") not in (None, "between"):
+            values["target_hi"] = None
         return {"habit": H.update_habit(store, hid, values)}
 
     @app.delete("/api/habits/{hid}")
@@ -212,13 +268,14 @@ def create_app(store: Store, *, token: str, origins: list[str] | None = None, do
     def add_entry(body: EntryIn) -> dict[str, Any]:
         h = habit_or_404(body.habit_id)
         t = today_fn()
-        res = H.log(store, h, body.value, day=body.date or t.isoformat(), note=body.note, mode=body.mode, source="app", today=t)
+        res = H.log(store, h, body.value, day=body.date or t.isoformat(), note=body.note, mode=body.mode, source="app", today=t,
+                    tags=body.tags)
         ev = analytics.evaluate(store, h, today=t)
         return {**res, "card": analytics.card(store, h, ev, date.fromisoformat(res["date"]))}
 
     @app.get("/api/entries")
     def list_entries(habit_id: int | None = None, date_from: str | None = None, date_to: str | None = None,
-                     source: str | None = None, limit: int = 200, offset: int = 0) -> dict[str, Any]:
+                     source: str | None = None, tag: str | None = None, limit: int = 200, offset: int = 0) -> dict[str, Any]:
         where, args = ["1=1"], []
         if habit_id is not None:
             where.append("e.habit_id = ?")
@@ -234,13 +291,21 @@ def create_app(store: Store, *, token: str, origins: list[str] | None = None, do
                 raise HTTPException(422, "unknown source")
             where.append("e.source = ?")
             args.append(source)
+        if tag:
+            where.append("EXISTS (SELECT 1 FROM json_each(e.tags) WHERE json_each.value = ?)")
+            args.append(tag.strip().lower())
         w = " AND ".join(where)
         total = (store.one(f"SELECT COUNT(*) AS n FROM entries e WHERE {w}", args) or {}).get("n", 0)
         rows = store.q(
             f"SELECT e.*, h.name AS habit, h.kind, h.unit, h.color, h.scale_max FROM entries e JOIN habits h ON h.id = e.habit_id"
             f" WHERE {w} ORDER BY e.date DESC, e.id DESC LIMIT ? OFFSET ?",
             [*args, max(1, min(limit, 1000)), max(0, offset)])
-        return {"entries": rows, "total": total}
+        return {"entries": [decode_entry(r) for r in rows], "total": total}
+
+    @app.get("/api/tags")
+    def tags() -> dict[str, Any]:
+        rows = store.q("SELECT json_each.value AS tag, COUNT(*) AS n FROM entries, json_each(entries.tags) GROUP BY tag ORDER BY n DESC")
+        return {"tags": rows}
 
     @app.patch("/api/entries/{eid}")
     def patch_entry(eid: int, body: EntryPatch) -> dict[str, Any]:
@@ -251,6 +316,86 @@ def create_app(store: Store, *, token: str, origins: list[str] | None = None, do
         if not H.delete_entry(store, eid):
             raise HTTPException(404, "no such entry")
         return {"ok": True}
+
+    @app.post("/api/quick")
+    def quick_log(body: QuickIn) -> dict[str, Any]:
+        """Typed logging: '3 water, gym, bed 23:40'. dry_run shows what each piece became."""
+        t = today_fn()
+        items, problems = quick.parse(store, body.text)
+        if body.dry_run or problems or not items:
+            return {"items": items, "problems": problems, "logged": []}
+        res = H.log_many(store, [{"habit": i["habit"], "value": i["value"], "date": body.date, "tags": body.tags} for i in items],
+                         source="app", today=t)
+        return {"items": items, "problems": [], "logged": [{"habit": r["habit"]["name"], "date": r["date"],
+                                                            "value": H.fmt_value(r["habit"], r["value"])} for r in res]}
+
+    # -- routines --------------------------------------------------------------------------------
+    @app.get("/api/routines")
+    def list_routines(day: str | None = None) -> dict[str, Any]:
+        on = _day(day, today_fn()).isoformat()
+        out = []
+        for r in store.routines():
+            done = all(store.one("SELECT 1 AS x FROM entries WHERE habit_id = ? AND date = ?", (i["habit_id"], on)) for i in r["items"])
+            out.append({**r, "done": done})
+        return {"routines": out}
+
+    @app.post("/api/routines")
+    def create_routine(body: RoutineIn) -> dict[str, Any]:
+        return {"routine": H.create_routine(store, body.model_dump())}
+
+    @app.put("/api/routines/{rid}")
+    def update_routine(rid: int, body: RoutineIn) -> dict[str, Any]:
+        return {"routine": H.update_routine(store, rid, body.model_dump())}
+
+    @app.delete("/api/routines/{rid}")
+    def delete_routine(rid: int) -> dict[str, Any]:
+        if not H.delete_routine(store, rid):
+            raise HTTPException(404, "no such routine")
+        return {"ok": True}
+
+    @app.post("/api/routines/{rid}/log")
+    def log_routine(rid: int, body: DayIn) -> dict[str, Any]:
+        r = next((x for x in store.routines() if x["id"] == rid), None)
+        if not r:
+            raise HTTPException(404, "no such routine")
+        res = H.log_many(store, [{"habit": r["name"], "date": body.date}], source="app", today=today_fn())
+        return {"logged": [{"habit": x["habit"]["name"], "date": x["date"]} for x in res]}
+
+    # -- breaks ----------------------------------------------------------------------------------
+    @app.get("/api/breaks")
+    def list_breaks() -> dict[str, Any]:
+        return {"breaks": [{**b, "words": H.break_words(store, b)} for b in store.breaks()]}
+
+    @app.post("/api/breaks")
+    def add_break(body: BreakIn) -> dict[str, Any]:
+        return {"break": H.add_break(store, body.first_day, body.last_day, kind=body.kind, label=body.label,
+                                     habit_ids=body.habits, today=today_fn())}
+
+    @app.delete("/api/breaks/{bid}")
+    def delete_break(bid: int) -> dict[str, Any]:
+        if not H.delete_break(store, bid):
+            raise HTTPException(404, "no such break")
+        return {"ok": True}
+
+    # -- review, insights, export / import -------------------------------------------------------
+    @app.get("/api/review")
+    def week_review(week: str | None = None) -> dict[str, Any]:
+        return analytics.review(store, today=today_fn(), week=_day(week, today_fn()) if week else None)
+
+    @app.get("/api/insights")
+    def insights(date_from: str | None = None, date_to: str | None = None) -> dict[str, Any]:
+        t = today_fn()
+        return analytics.insights(store, _day(date_from, t - timedelta(days=89)), _day(date_to, t), today=t)
+
+    @app.get("/api/export.csv")
+    def export() -> PlainTextResponse:
+        return PlainTextResponse(transfer.export_csv(store), media_type="text/csv",
+                                 headers={"Content-Disposition": f'attachment; filename="momentum-{today_fn().isoformat()}.csv"'})
+
+    @app.post("/api/import")
+    def import_rows(body: ImportIn) -> dict[str, Any]:
+        return transfer.import_csv(store, body.csv, habit=body.habit, date_col=body.date_col, value_col=body.value_col,
+                                   habit_col=body.habit_col, mode=body.mode, dry_run=body.dry_run, today=today_fn())
 
     # -- progress ------------------------------------------------------------------------------
     @app.get("/api/progress")

@@ -1,6 +1,6 @@
 ---
 name: momentum
-description: Log habits in the user's Momentum habit tracker, and answer questions about their habits. Use whenever the user dictates or types something they did, drank, ate, slept, felt or measured that could be a tracked habit ("log 3 glasses of water and a 5k run", "meditated for 10 minutes", "slept 7 and a half hours", "mood 7", "two coffees today", "went to the gym yesterday", "habit update: ..."), asks to start or stop tracking something, corrects or undoes a log, or asks how their habits, streaks or consistency are going.
+description: Log habits in the user's Momentum habit tracker, and answer questions about their habits, breaks (vacations, sick days) and routines. Use whenever the user dictates or types something they did, drank, ate, slept, felt or measured that could be a tracked habit ("log 3 glasses of water and a 5k run", "meditated for 10 minutes", "slept 7 and a half hours", "mood 7", "two coffees today", "went to the gym yesterday", "habit update: ..."), asks to start or stop tracking something, corrects or undoes a log, or asks how their habits, streaks or consistency are going.
 allowed-tools: Bash({{CMD}}:*), PowerShell({{CMD}}:*)
 ---
 
@@ -30,6 +30,15 @@ show as "Claude" in the app.
    - *scale* (a rating): `mood=7` within the habit's range (usually 1-10).
    - *time* (a time of day): `bedtime=23:40`, `bedtime=00:30`, `"wake up=6:45"` (11:40pm works too).
      One per day: logging it again replaces it.
+   - *avoid* habits (listed as "avoid: log only slips"): log **only a slip**, as the bare name
+     (`"no social media"`). A day with nothing logged is clean, so "stayed off social media" needs no
+     command. Check the habit's **caveat** first: if what they did falls inside it ("10 minutes on
+     Instagram messaging a friend" when the caveat allows that), it is not a slip: log nothing, and
+     say so.
+   - A habit "worked out from bedtime + wake-up" (sleep): log the bedtime and the wake-up time and
+     the CLI works the sleep out. If they give the hours slept directly, log those: that wins.
+   - A **routine** name (listed under Routines) logs all of its habits: `M log "evening routine"`.
+   - Context that might explain a day ("travelling", "ill", "late shift"): add `--tag travel`.
 3. **Dates**: today is the default. Use `--date yesterday`, a weekday (`--date monday` is the most
    recent Monday), `--date "3 days ago"` or `--date 2026-12-01`. Items on different days need
    separate commands. Sleep goes on the date they woke up. A **bedtime goes on the date the evening
@@ -46,12 +55,24 @@ show as "Claude" in the app.
 5. **Add vs set**: by default a value adds to that day's total ("another 2 glasses"). If the user
    gives a total or corrects one ("I've had 6 glasses in total today", "actually it was 5 km"),
    use `--set`, which replaces the day's value. `--set` with 0 clears the day.
-6. **Something that isn't a habit yet**: don't create a habit without asking. Say it isn't
+6. **Caveats**: a habit's caveat says what doesn't count against its goal. Apply it whenever what
+   was said touches it, and mention it in the reply when it changed what you logged.
+7. **Something that isn't a habit yet**: don't create a habit without asking. Say it isn't
    tracked, propose the `add-habit` command you'd run (see below), and log once they agree. Only if
    the user asked outright to start tracking it, create it straight away.
-7. **Reply briefly**: give the confirmation lines the CLI printed (what was logged, the progress, and how
+8. **Reply briefly**: give the confirmation lines the CLI printed (what was logged, the progress, and how
    well: "target met, 20m early", "partly met: under maintenance, 300 kcal over", "700 kcal over"),
    and mention a met target or a streak if there is one. Don't print the whole habit list.
+
+9. **End of the week**: if `M habits` or `M today` ends with an "End of week" line, run `M gaps`
+   once, tell the user which days have nothing logged, and ask what happened (log what they say with
+   `--date`, or add a break if they were away). Don't bring it up again that week after they answer or
+   wave it off, and never nag on other days.
+
+**Breaks** (vacation, sick, time off): `M away FROM TO --label "Lisbon"` (`--kind sick`; `--habit
+gym` for one habit only; dates like `2026-12-20`, `tomorrow`, `next friday`, `20/12`; the future is
+fine). Those days count neither for nor against: streaks survive. `M breaks` lists them, `M breaks
+--delete ID` removes one.
 
 **Mistakes**: `M undo` removes the last entry you logged. `M entries --days 3` lists recent entries
 with ids, and `M delete 123 124` removes specific ones.
@@ -61,6 +82,9 @@ with ids, and `M delete 123 124` removes specific ones.
 - "How am I doing?" / "how consistent have I been?": `M summary --days 30` (or 7, 90...)
 - "What's left today?": `M today` (and `M today --date yesterday`)
 - One habit's history: `M entries --habit water --days 14`
+- "What's linked to what?" / "does exercise help my sleep?": `M insights --days 90` (patterns, not
+  causes: say so)
+- "What did I miss this week?": `M gaps` (`--week last`)
 
 Answer from the output in plain words: streaks, % of targets met, what's still to do today.
 
@@ -85,7 +109,11 @@ M add-habit Bedtime --template bedtime      (by 00:00; within 30 min = partly me
 M add-habit Bedtime --kind time --target 23:30 --partial 00:00 --partial-label "within 30 min"
 M add-habit Calories --kind amount --unit kcal --at-most 2000 --partial 2500 --partial-label "under maintenance"
 M add-habit Stretch --kind check --days-due weekdays
-M edit-habit gym --target 4          (also: --name, --alias, --remove-alias, --archive, --unarchive)
+M add-habit "No social media" --avoid --caveat "up to 10 minutes to message a friend is fine"
+M add-habit Sleep --kind duration --between 7h 9h          (a range: too little and too much both miss)
+M edit-habit sleep --derive-from bedtime,"wake up"          (work sleep out from those two)
+M routine add "Evening routine" --item floss --item reading=10 --alias "wind down"
+M edit-habit gym --target 4          (also: --name, --alias, --remove-alias, --caveat, --archive, --unarchive)
 ```
 
 Add an alias when the user calls a habit by another name, so it matches next time.

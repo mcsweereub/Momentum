@@ -6,11 +6,13 @@ import type { Card, Status } from "./types";
 import { HabitView } from "./views/HabitView";
 import { HabitsView } from "./views/HabitsView";
 import { HistoryView } from "./views/HistoryView";
+import { InsightsView } from "./views/InsightsView";
+import { PlanView } from "./views/PlanView";
 import { ProgressView } from "./views/ProgressView";
 import { SettingsView } from "./views/SettingsView";
 import { TodayView } from "./views/TodayView";
 
-export type View = "today" | "progress" | "habit" | "habits" | "history" | "settings";
+export type View = "today" | "progress" | "insights" | "habit" | "habits" | "plan" | "history" | "settings";
 
 /** Shared across views. `version` bumps whenever data changes (here, or from the CLI / Claude
  *  Code, noticed by polling the backend's revision), so every view reloads the same numbers. */
@@ -28,7 +30,9 @@ export interface Shell {
 const NAV: { view: View; label: string; section?: string }[] = [
   { view: "today", label: "Today", section: "Track" },
   { view: "progress", label: "Progress" },
+  { view: "insights", label: "Insights" },
   { view: "habits", label: "Habits", section: "Manage" },
+  { view: "plan", label: "Breaks & routines" },
   { view: "history", label: "History" },
   { view: "settings", label: "Settings & Claude" },
 ];
@@ -175,6 +179,8 @@ export function App({ initialView }: { navigate?: (appId: string, path: string) 
           <>
             {view === "today" && <TodayView shell={shell} />}
             {view === "progress" && <ProgressView shell={shell} />}
+            {view === "insights" && <InsightsView shell={shell} />}
+            {view === "plan" && <PlanView shell={shell} />}
             {view === "habit" && habitId != null && <HabitView shell={shell} habitId={habitId} />}
             {view === "habits" && <HabitsView shell={shell} />}
             {view === "history" && <HistoryView shell={shell} />}

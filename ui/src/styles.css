@@ -342,6 +342,7 @@
 .mom .mom-dot-st.st-missed { background: var(--mom-empty-cell); }
 .mom .mom-dot-st.st-pending { border-style: dashed; }
 .mom .mom-dot-st.st-rest, .mom .mom-dot-st.st-none, .mom .mom-dot-st.st-before { border-color: transparent; background: radial-gradient(circle, var(--mom-muted-mark) 1.6px, transparent 2px); }
+.mom .mom-dot-st.st-away { border-color: transparent; color: var(--mom-muted); font-size: 10px; }
 .mom .mom-entries { display: grid; gap: 4px; margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--mom-line); }
 .mom .mom-entry { display: flex; align-items: center; gap: 10px; font-size: .88rem; }
 .mom .mom-entry .num { min-width: 70px; text-align: left; }
@@ -364,6 +365,7 @@
 .mom .mom-heat-missed { background: var(--mom-empty-cell); border: 1px solid var(--mom-line-strong); }
 .mom .mom-heat-pending { background: var(--mom-empty-cell); border: 1px dashed; }
 .mom .mom-heat-dot { width: 4px; height: 4px; border-radius: 50%; background: var(--mom-muted-mark); margin: 0 4px; }
+.mom .mom-heat-dash { width: 8px; height: 2px; border-radius: 1px; background: var(--mom-muted-mark); margin: 0 2px; }
 .mom .mom-heat-scale { gap: 5px; flex-wrap: wrap; }
 
 /* progress: habits ranked */
@@ -405,3 +407,23 @@
 .mom .mom-steps code { user-select: all; }
 .mom .mom-welcome { max-width: 720px; margin: 40px auto; padding: 28px 32px; }
 .mom .mom-welcome ol { padding-left: 1.2em; line-height: 1.8; }
+
+/* breaks, routines, insights, review, quick log */
+.mom .mom-chip.on { background: color-mix(in srgb, var(--mom-accent) 14%, var(--mom-surface)); border-color: var(--mom-accent); }
+.mom .mom-chip .mom-dot { margin-right: 4px; }
+.mom .mom-plain-list { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 6px; }
+.mom .mom-plain-list li { padding: 6px 0; border-bottom: 1px solid var(--mom-line); }
+.mom .mom-routine-items { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 6px 16px; margin-top: 8px; }
+.mom .mom-insights { list-style: none; margin: 0; padding: 0; display: grid; gap: 14px; }
+.mom .mom-insights li { display: grid; grid-template-columns: 14px 1fr; gap: 8px; align-items: start; }
+.mom .mom-insights li .mom-dot { margin-top: .45em; }
+.mom .mom-insights p { margin: 0; }
+.mom .mom-review { border-left: 3px solid var(--mom-accent); }
+.mom .mom-review ul { list-style: none; margin: 8px 0; padding: 0; display: grid; gap: 6px; }
+.mom .mom-review .mom-chips { margin-top: 0; display: inline-flex; }
+.mom .mom-quick { display: flex; gap: 8px; align-items: center; }
+.mom .mom-quick input { flex: 1; min-width: 0; }
+.mom .mom-quick-preview { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.mom .mom-routines { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 14px; }
+.mom .mom-caveat { font-style: italic; }
+.mom .mom-block { display: grid; gap: 4px; margin: 10px 0; }

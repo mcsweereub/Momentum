@@ -28,6 +28,19 @@ habit while working in this repo, use the CLI the same way: `uv run momentum --s
 - Time-of-day habits store minutes after midnight (0..1439) and compare through `rel_minutes` / `on_axis`
   (relative to the target, so 00:20 is 20 min after a 00:00 target, not 1,420 min before it). One value a
   day (`last`; logging replaces). A bedtime is logged on the date the evening started.
+- Goals: at_least / at_most / between (target..target_hi) / none. A daily check with "at most 0" is an
+  *avoid* habit (`habits.is_avoid`): entries are slips, empty days are clean, never in the weekly review.
+  `caveat` is free text Claude applies before logging; keep it in `momentum habits` output.
+- Breaks (`breaks` table, `add_break`) make days `away`: neutral for streaks and consistency, skipped by
+  the review; an at-least weekly/monthly target shrinks to the days not away (`_period`). Breaks may be
+  in the future (`dates.parse_any_day`); entries may not.
+- Sleep can be worked out (`habit.derive`): `habits.rederive` writes `auto` entries whenever a bedtime or
+  wake-up changes (log / update / delete); a hand-logged value wins. Don't write auto entries elsewhere.
+- Several items at once (CLI log/batch, routines, typed logging `quick.py`, CSV import `transfer.py`) all
+  go through `habits.log_many`. Names and aliases are unique across habits *and* routines.
+- No daily reminders: the end-of-week review (`analytics.review`: the week's last day and the first
+  REVIEW_GRACE days of the next, dismissable per week) is the only nudge, in the UI and as a footer on
+  `momentum habits` / `today` that tells Claude to run `momentum gaps`.
 - The CLI and the API write the same SQLite file concurrently: keep WAL, the busy timeout, and the
   revision triggers (the UI polls `/api/status` and reloads when `revision` changes). A multi-item
   `log`/`batch` is all-or-nothing: resolve and check every item before writing, inside one transaction.

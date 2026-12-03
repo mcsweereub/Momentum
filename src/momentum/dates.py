@@ -66,6 +66,34 @@ def parse_day(text: str | None, today: date | None = None) -> date:
     return out
 
 
+def parse_any_day(text: str | None, today: date | None = None) -> date:
+    """Like parse_day, but the future is fine (a vacation booked ahead): also 'tomorrow',
+    'next friday' (the coming one), 'in 3 days', and day/month dates that are still to come."""
+    today = today or date.today()
+    s = (text or "today").strip().lower()
+    if s == "tomorrow":
+        return today + timedelta(days=1)
+    if m := re.fullmatch(r"in\s+(\d{1,3})\s*days?", s):
+        return today + timedelta(days=int(m.group(1)))
+    if m := re.fullmatch(r"(next|this)\s+([a-z]+)", s):
+        idx = next((i for i, w in enumerate(WEEKDAYS) if m.group(2) in (w, w[:3], w[:4])), None)
+        if idx is not None:
+            ahead = (idx - today.weekday()) % 7 or 7
+            return today + timedelta(days=ahead)
+    if m := re.fullmatch(r"(\d{1,2})[/.](\d{1,2})", s):
+        d, mo = int(m.group(1)), int(m.group(2))
+        try:
+            out = date(today.year, mo, d)
+        except ValueError as e:
+            raise DateError(f"not a date: {text!r}") from e
+        return out if out >= today - timedelta(days=183) else date(today.year + 1, mo, d)  # "2/1" in December = next January
+    try:
+        return date.fromisoformat(s)
+    except ValueError:
+        pass
+    return parse_day(text, today)
+
+
 # -- periods ---------------------------------------------------------------------------------
 def period_start(d: date, period: str, week_start: int = 0) -> date:
     if period == "week":

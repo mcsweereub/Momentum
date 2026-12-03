@@ -48,6 +48,7 @@ export function Heatmap({
   if (!days.length) return null;
   const byDate = new Map(days.map((d) => [d.date, d]));
   const anyPartial = days.some((d) => d.state === "partial");
+  const anyAway = days.some((d) => d.state === "away");
   const start = new Date(days[0].date + "T00:00:00");
   const end = new Date(days[days.length - 1].date + "T00:00:00");
   const first = new Date(start);
@@ -97,6 +98,8 @@ export function Heatmap({
           if (mode === "state") {
             const st = d.state;
             if (st === "before") return null;
+            if (st === "away")
+              return <rect key={c.key} x={x + cell * 0.2} y={y + cell * 0.42} width={cell * 0.6} height={cell * 0.16} rx={1} style={{ fill: "var(--mom-muted-mark)" }} onPointerEnter={enter} className="mom-heat-cell" />;
             if (st === "rest")
               return <circle key={c.key} cx={x + cell / 2} cy={y + cell / 2} r={1.6} style={{ fill: "var(--mom-muted-mark)" }} onPointerEnter={enter} className="mom-heat-cell" />;
             const met = st === "met" || (st == null && (d.value ?? 0) > 0);
@@ -148,6 +151,11 @@ export function Heatmap({
             )}
             <span className="mom-heat-swatch mom-heat-missed" /> <span className="mom-muted">{logged ? "not logged" : "missed"}</span>
             <span className="mom-heat-dot" /> <span className="mom-muted">day off</span>
+            {anyAway && (
+              <>
+                <span className="mom-heat-dash" /> <span className="mom-muted">away</span>
+              </>
+            )}
             <span className="mom-heat-swatch mom-heat-pending" style={{ borderColor: color }} /> <span className="mom-muted">today, open</span>
           </>
         ) : (

@@ -26,7 +26,7 @@ def load(store: Store, *, today: date | None = None, seed: int = 7) -> dict[str,
     start = today - timedelta(days=DAYS - 1)
     made: dict[str, dict[str, Any]] = {}
     with store.transaction():
-        for key in ("water", "exercise", "run", "sleep", "meditate", "read", "journal", "coffee", "weight", "mood"):
+        for key in ("water", "exercise", "run", "sleep", "bedtime", "meditate", "read", "journal", "coffee", "weight", "mood"):
             t = template(key)
             assert t
             if key == "journal":
@@ -34,12 +34,16 @@ def load(store: Store, *, today: date | None = None, seed: int = 7) -> dict[str,
             made[key] = H.create_habit(store, t, today=start, demo=True)
         n = 0
         weight = 82.4
+        trip = (today - timedelta(days=46), today - timedelta(days=40))  # a week away: nothing logged, no streak lost
+        H.add_break(store, trip[0], trip[1], kind="vacation", label="demo trip", today=today, demo=True)
         for i in range(DAYS):
             d = start + timedelta(days=i)
             f = i / DAYS  # 0 -> 1: habits get steadier over time
             weekend = d.weekday() >= 5
 
             partial = d == today  # today is only partly logged, like a real day
+            if trip[0] <= d <= trip[1]:
+                continue
 
             def add(key: str, value: float, note: str = "", d: date = d, partial: bool = partial) -> None:
                 nonlocal n
@@ -59,6 +63,8 @@ def load(store: Store, *, today: date | None = None, seed: int = 7) -> dict[str,
                 add("run", round(rng.uniform(4, 7 + 4 * f), 1))
             if rng.random() < 0.93:
                 add("sleep", round(rng.gauss(400 + 25 * f + (45 if weekend else 0), 35) / 5) * 5)
+            if rng.random() < 0.9 and d < today:  # bedtime: drifting from ~00:30 towards ~23:45
+                add("bedtime", (round(rng.gauss(30 - 45 * f + (25 if weekend else 0), 25)) + 1440) % 1440)
             if rng.random() < 0.35 + 0.5 * f:
                 add("meditate", rng.choice([5, 10, 10, 12, 15, 20]))
             if rng.random() < 0.75:
@@ -79,4 +85,5 @@ def load(store: Store, *, today: date | None = None, seed: int = 7) -> dict[str,
 
 def clear(store: Store) -> dict[str, Any]:
     removed = store.x("DELETE FROM habits WHERE demo = 1")
+    store.x("DELETE FROM breaks WHERE demo = 1")
     return {"habits_removed": removed}

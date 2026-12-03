@@ -1,9 +1,9 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { Shell } from "../App";
 import { useApi, useLoad } from "../api";
 import { slot, tint } from "../charts";
-import { addDays, dayWords, fmtClock, fmtValue, parseClock, parseInput, plural } from "../format";
-import type { Card } from "../types";
+import { addDays, dayWords, fmtClock, fmtValue, parseClock, parseInput, plural, shortDate } from "../format";
+import type { Card, QuickResult } from "../types";
 import { ErrorNote, PageHead, SourceBadge, StateDots } from "../ui";
 
 export function TodayView({ shell }: { shell: Shell }) {
@@ -44,6 +44,9 @@ export function TodayView({ shell }: { shell: Shell }) {
         </div>
       </PageHead>
       <ErrorNote error={error ?? err} />
+      <WeekReview shell={shell} onPick={setDay} />
+      <QuickLog shell={shell} day={on} />
+      <Routines shell={shell} day={on} onError={setErr} />
       {data && data.due > 0 && (
         <div className="mom-day-meter" aria-hidden>
           <div style={{ width: `${(100 * (data.done + data.partial / 2)) / data.due}%` }} />
@@ -78,16 +81,19 @@ function HabitRow({ card, day, shell, onError }: { card: Card; day: string; shel
   const value = p?.value ?? null;
   const met = p?.state === "met";
   const partly = p?.state === "partial";
+  const avoid = h.kind === "check" && h.goal === "at_most" && h.period === "day" && !h.target;
+  const [tags, setTags] = useState("");
   const over = p?.state === "missed" && (h.goal === "at_most" || h.kind === "time");
 
   const send = (v: number | null, mode: "add" | "set" = "add") => {
     setBusy(true);
     onError(null);
     api
-      .log(h.id, v, { date: day, mode, note: note || undefined })
+      .log(h.id, v, { date: day, mode, note: note || undefined, tags: tags.split(",").map((t) => t.trim()).filter(Boolean) })
       .then(() => {
         setText("");
         setNote("");
+        setTags("");
         shell.changed();
       }, (e) => onError(`${h.name}: ${e.message}`))
       .finally(() => setBusy(false));
@@ -98,7 +104,18 @@ function HabitRow({ card, day, shell, onError }: { card: Card; day: string; shel
   const pct = h.target ? Math.min(100, ((value ?? 0) / h.target) * 100) : value ? 100 : 0;
 
   let control;
-  if (h.kind === "check") {
+  if (avoid) {
+    const slipped = dv > 0;
+    control = slipped ? (
+      <button className="mom-check" disabled={busy} onClick={() => send(0, "set")} title="Take the slip back">
+        ✗ Slipped · undo
+      </button>
+    ) : (
+      <button className="mom-check" disabled={busy} onClick={() => send(1)}>
+        Log a slip
+      </button>
+    );
+  } else if (h.kind === "check") {
     const done = dv > 0;
     control = (
       <button className={`mom-check ${done ? "on" : ""}`} style={done ? { background: color, borderColor: color } : undefined} disabled={busy} onClick={() => send(done ? 0 : 1, "set")} aria-pressed={done}>
@@ -150,7 +167,9 @@ function HabitRow({ card, day, shell, onError }: { card: Card; day: string; shel
           </button>
           <span className="mom-muted mom-small">{card.target_words}</span>
           {!card.due && <span className="mom-badge">day off</span>}
+          {card.away && <span className="mom-badge">away: {card.away}</span>}
         </div>
+        {h.caveat && <div className="mom-muted mom-small mom-caveat">Caveat: {h.caveat}</div>}
         <div className="mom-habit-progress">
           <span className={over ? "mom-danger-text" : met ? "mom-met-text" : undefined}>
             {met && "✓ "}
@@ -172,7 +191,8 @@ function HabitRow({ card, day, shell, onError }: { card: Card; day: string; shel
         </div>
         <div className="mom-habit-meta">
           <StateDots recent={card.recent} color={color} />
-          {card.streak > 0 && (
+          {card.since_slip != null && <span className="mom-streak">clean for {plural(card.since_slip, "day")}</span>}
+          {card.since_slip == null && card.streak > 0 && (
             <span className="mom-streak" title={`best: ${card.best_streak}`}>
               {card.streak}-{card.streak_unit} streak
             </span>
@@ -195,13 +215,18 @@ function HabitRow({ card, day, shell, onError }: { card: Card; day: string; shel
               <div key={e.id} className="mom-entry">
                 <span className="num">{h.kind === "check" ? "done" : fmtValue(h, e.value)}</span>
                 <SourceBadge source={e.source} />
-                <span className="mom-muted mom-entry-note">{e.note}</span>
+                <span className="mom-muted mom-entry-note">
+                  {e.note}
+                  {e.tags?.length ? ` #${e.tags.join(" #")}` : ""}
+                  {e.auto ? " (worked out)" : ""}
+                </span>
                 <button className="mom-quiet mom-small" onClick={() => remove(e.id)} aria-label="Delete entry">
                   ✕
                 </button>
               </div>
             ))}
             <input className="mom-note" placeholder="Note for the next entry (optional)" value={note} maxLength={500} onChange={(e) => setNote(e.target.value)} />
+            <input className="mom-note" placeholder="Tags, comma separated: travel, ill (optional)" value={tags} maxLength={120} onChange={(e) => setTags(e.target.value)} />
           </div>
         )}
       </div>
@@ -250,5 +275,124 @@ function TimeBox({ h, busy, onSet }: { h: Card; busy: boolean; onSet: (v: number
         {current ? "Change" : "Set"}
       </button>
     </form>
+  );
+}
+
+/** The end-of-week review: due days with nothing logged, shown on the week's last day and the first
+ *  few days of the next. Each day opens that day here; "Done" puts it away for the week. */
+function WeekReview({ shell, onPick }: { shell: Shell; onPick: (day: string) => void }) {
+  const api = useApi();
+  const { data } = useLoad(() => api.review(), [shell.version, shell.today]);
+  if (!data?.due) return null;
+  return (
+    <section className="mom-card mom-review" aria-label="End of week review">
+      <h2>End of week: a few days weren't logged</h2>
+      <p className="mom-muted mom-small">
+        Week of {shortDate(data.week_start)}. Pick a day to fill it in, or add a break if you were away.
+      </p>
+      <ul>
+        {data.gaps.map((g) => (
+          <li key={g.habit.id} className="mom-row">
+            <strong>{g.habit.name}</strong>
+            {g.week ? (
+              <span className="mom-muted">nothing logged all week</span>
+            ) : (
+              <span className="mom-chips">
+                {g.days.map((d) => (
+                  <button key={d} className="mom-chip" onClick={() => onPick(d)}>
+                    {new Date(d + "T00:00:00").toLocaleDateString("en-GB", { weekday: "short", day: "numeric" })}
+                  </button>
+                ))}
+              </span>
+            )}
+          </li>
+        ))}
+      </ul>
+      <div className="mom-row">
+        <button onClick={() => api.saveSettings({ review_dismissed: data.week_start }).then(shell.changed)}>Done for this week</button>
+        <button className="mom-link" onClick={() => shell.go("plan")}>
+          Add a break
+        </button>
+      </div>
+    </section>
+  );
+}
+
+/** Type what you did: "3 water, gym, bed 23:40". Shows what each piece will log before you press Log. */
+function QuickLog({ shell, day }: { shell: Shell; day: string }) {
+  const api = useApi();
+  const [text, setText] = useState("");
+  const [preview, setPreview] = useState<QuickResult | null>(null);
+  const [done, setDone] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    if (!text.trim()) {
+      setPreview(null);
+      return;
+    }
+    const t = window.setTimeout(() => api.quick(text, { date: day, dry_run: true }).then(setPreview, () => setPreview(null)), 350);
+    return () => window.clearTimeout(t);
+  }, [text, day, api]);
+  const ok = !!preview && preview.items.length > 0 && preview.problems.length === 0;
+  const submit = () => {
+    setBusy(true);
+    api
+      .quick(text, { date: day })
+      .then((r) => {
+        if (r.problems.length) return setPreview(r);
+        setDone(r.logged.map((l) => `${l.habit}${l.value && l.value !== "done" ? ` ${l.value}` : ""}`).join(", "));
+        setText("");
+        shell.changed();
+      }, (e) => setPreview({ items: [], problems: [e.message], logged: [] }))
+      .finally(() => setBusy(false));
+  };
+  return (
+    <section className="mom-card">
+      <form
+        className="mom-quick"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (ok) submit();
+        }}
+      >
+        <input value={text} onChange={(e) => (setText(e.target.value), setDone(null))} placeholder='Type what you did: "3 water, gym, bed 23:40, meditated 10 min"' aria-label="Log by typing" maxLength={500} />
+        <button type="submit" className="mom-primary" disabled={!ok || busy}>
+          Log
+        </button>
+      </form>
+      {preview && (
+        <div className="mom-quick-preview mom-small">
+          {preview.items.map((i, k) => (
+            <span key={k} className="mom-badge">
+              {i.habit}
+              {i.value ? `: ${i.value}` : i.routine ? " (routine)" : ""}
+            </span>
+          ))}
+          {preview.problems.map((p, k) => (
+            <span key={`p${k}`} className="mom-danger-text">
+              {p}
+            </span>
+          ))}
+        </div>
+      )}
+      {done && <p className="mom-muted mom-small mom-mt">Logged: {done}.</p>}
+    </section>
+  );
+}
+
+function Routines({ shell, day, onError }: { shell: Shell; day: string; onError: (e: string | null) => void }) {
+  const api = useApi();
+  const { data } = useLoad(() => api.routines(day), [shell.version, day]);
+  if (!data?.routines.length) return null;
+  return (
+    <div className="mom-routines">
+      <span className="mom-muted mom-small">Routines</span>
+      {data.routines.map((r) => (
+        <button key={r.id} className={r.done ? "mom-check on" : "mom-check"} disabled={r.done} onClick={() => api.logRoutine(r.id, day).then(shell.changed, (e) => onError(e.message))}>
+          {r.done ? "✓ " : ""}
+          {r.name}
+        </button>
+      ))}
+    </div>
   );
 }

@@ -11,6 +11,12 @@ install-skill`). It writes to the same database as the app, which picks the chan
     momentum entries [--habit H] [--days 7]      recent entries, with ids
     momentum undo | delete ID...                 take entries back
     momentum add-habit NAME [...] | edit-habit HABIT [...] | templates
+    momentum gaps [--week last]                  days nothing was logged (the end-of-week review)
+    momentum away FROM [TO] [--habit H]          a vacation / sick days: they count neither way
+    momentum breaks [--delete ID]                list (or remove) breaks
+    momentum routine add NAME --item floss --item water=1 | routines | routine delete NAME
+    momentum insights [--days 90]                patterns between habits
+    momentum export [--out FILE] | import FILE [--habit H]
     momentum install-skill                       teach Claude Code to use this
 
 Several items in one `log` (or `batch`) are all-or-nothing: if any can't be logged, none are.
@@ -26,7 +32,7 @@ from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
-from . import analytics, settings
+from . import analytics, settings, transfer
 from . import dates as D
 from . import habits as H
 from .store import Store
@@ -65,26 +71,9 @@ def parse_items(raw: list[str]) -> list[tuple[str, str | None]]:
 
 
 def run_items(store: Store, items: list[dict[str, Any]], source: str, today: date) -> list[dict[str, Any]]:
-    """Resolve and check every item first, then log them all in one transaction."""
-    errors, plan = [], []
-    for it in items:
-        try:
-            h = H.find_habit(store, str(it["habit"]))
-            day = D.parse_day(it.get("date"), today)
-            mode = "set" if it.get("set") else "add"
-            v = it.get("value")
-            value = 1.0 if v is None and h["kind"] == "check" else H.parse_value(h, v)
-            H.check_value(h, value, mode)
-            plan.append((h, value, day, mode, str(it.get("note") or "")))
-        except (H.HabitError, D.DateError) as e:
-            errors.append(f"{it.get('habit')}: {e}")
-    if errors:
-        raise CliError("nothing was logged:\n  " + "\n  ".join(errors))
-    results = []
-    with store.transaction():
-        for h, value, day, mode, note in plan:
-            res = H.log(store, h, value, day=day, note=note, mode=mode, source=source, today=today)
-            results.append({"habit": h, "value": value, "mode": mode, **res})
+    """Resolve and check every item first, then log them all in one transaction (habits.log_many);
+    a routine's name stands for its habits."""
+    results = H.log_many(store, items, source=source, today=today)
     for r in results:  # progress after everything landed (two items for one habit add up)
         h = r["habit"]
         ev = analytics.evaluate(store, h, today=today)
@@ -96,7 +85,9 @@ def describe_result(r: dict[str, Any], today: date) -> str:
     h, card = r["habit"], r["card"]
     day = r["date"]
     when = "" if day == today.isoformat() else f" on {_day_words(day, today)}"
-    if r["mode"] == "set":
+    if H.is_avoid(h):
+        what = f"Logged a slip for {h['name']}{when}" if r["created"] else f"{h['name']}: a slip was already logged{when}"
+    elif r["mode"] == "set":
         what = f"Set {h['name']} to {H.fmt_value(h, r['value'])}{when}" if r["created"] else f"Cleared {h['name']}{when}"
     elif not r["created"]:
         what = f"{h['name']} was already done{when}"
@@ -121,7 +112,11 @@ def describe_result(r: dict[str, Any], today: date) -> str:
         flag = f" (partly met: {how})"
     streak = f", streak {card['streak']} {D.period_noun(h['period'], card['streak'])}" if card["streak"] > 1 else ""
     eid = f" [entry {r['entry']['id']}]" if r.get("entry") else ""
-    return f"{what} -> {progress}{flag}{streak}.{eid}"
+    if H.is_avoid(h):
+        flag, streak = "", ""
+    derived = "".join(f"\n  -> {d['habit']} worked out as {H.fmt_duration(d['value'])} on {_day_words(d['date'], today)}"
+                      for d in r.get("derived") or [])
+    return f"{what} -> {progress}{flag}{streak}.{eid}{derived}"
 
 
 def _day_words(ds: str, today: date) -> str:
@@ -136,7 +131,7 @@ def _day_words(ds: str, today: date) -> str:
 def cmd_log(args: argparse.Namespace) -> int:
     store = _store(args)
     today = date.today()
-    items = [{"habit": n, "value": v, "date": args.date, "note": args.note or "", "set": args.set}
+    items = [{"habit": n, "value": v, "date": args.date, "note": args.note or "", "set": args.set, "tags": args.tag}
              for n, v in parse_items(args.items)]
     results = run_items(store, items, args.source, today)
     _out(args, [_jsonable(r) for r in results], "\n".join(describe_result(r, today) for r in results))
@@ -176,10 +171,20 @@ def _habit_line(c: dict[str, Any]) -> str:
         kind += f" 1-{h['scale_max']}"
     if h["aggregate"] not in ("sum",) and h["kind"] != "scale":
         kind += f", keeps {h['aggregate']}"
+    if H.is_avoid(h):
+        kind = "avoid: log only slips; a day with nothing logged is clean"
     line = f"#{h['id']} {h['name']} ({kind}) - {c['target_words']} - {c['progress_words']}"
-    if c["streak"]:
+    if c.get("since_slip") is not None:
+        line += f" - clean for {c['since_slip']} day{'s' if c['since_slip'] != 1 else ''}"
+    elif c["streak"]:
         line += f" - streak {c['streak']} {D.period_noun(h['period'], c['streak'])}"
+    if c.get("away"):
+        line += f" - away today ({c['away']})"
     extras = []
+    if h.get("caveat"):
+        extras.append(f"caveat: {h['caveat']}")
+    if h.get("derive"):
+        extras.append("worked out from bedtime + wake-up (log those; a value logged by hand wins)")
     if h["aliases"]:
         extras.append("aliases: " + ", ".join(h["aliases"]))
     if h["category"]:
@@ -196,14 +201,31 @@ def cmd_habits(args: argparse.Namespace) -> int:
     if not cards:
         _out(args, [], "No habits yet. Create one with `momentum add-habit` (see `momentum templates`).")
         return 0
-    _out(args, [_card_json(c) for c in cards], "\n".join(_habit_line(c) for c in cards))
+    text = "\n".join(_habit_line(c) for c in cards)
+    routines = store.routines()
+    if routines:
+        names = {h["id"]: h["name"] for h in store.habits(include_archived=True)}
+        text += "\n\nRoutines (log by name): " + "; ".join(
+            f"{r['name']} = " + ", ".join(names.get(i["habit_id"], "?") + (f"={i['value']}" if i.get("value") else "") for i in r["items"])
+            for r in routines)
+    text += _review_footer(store, today)
+    _out(args, [_card_json(c) for c in cards], text)
     return 0
+
+
+def _review_footer(store: Store, today: date) -> str:
+    """At the end of a week (its last day, or the first days of the next): a nudge about unlogged days."""
+    rv = analytics.review(store, today=today)
+    if not rv["due"]:
+        return ""
+    return (f"\n\nEnd of week ({rv['label']}): {rv['missing_days']} due day(s) with nothing logged. "
+            "Run `momentum gaps` and ask the user about them.")
 
 
 def _card_json(c: dict[str, Any]) -> dict[str, Any]:
     h = c["habit"]
-    keep = ("id", "name", "kind", "unit", "aggregate", "goal", "target", "period", "days", "scale_max", "category",
-            "aliases", "archived")
+    keep = ("id", "name", "kind", "unit", "aggregate", "goal", "target", "target_hi", "period", "days", "scale_max", "category",
+            "aliases", "archived", "caveat")
     return {**{k: h[k] for k in keep}, "target_words": c["target_words"], "progress": c["progress_words"],
             "streak": c["streak"], "best_streak": c["best_streak"], "consistency_30d": c["consistency_30d"]}
 
@@ -221,12 +243,12 @@ def cmd_today(args: argparse.Namespace) -> int:
             group = h["category"]
             lines.append(f"\n{group or 'Other'}")
         state = c["period"]["state"] if c["period"] else "-"
-        mark = {"met": "[x]", "missed": "[!]", "rest": "[-]"}.get(state, "[ ]")
-        rest = " (day off)" if not c["due"] else ""
+        mark = {"met": "[x]", "partial": "[~]", "missed": "[!]", "rest": "[-]", "away": "[a]"}.get(state, "[ ]")
+        rest = " (day off)" if not c["due"] else (f" ({c['away']})" if c.get("away") else "")
         lines.append(f"  {mark} {h['name']}: {c['progress_words']}{rest}")
     _out(args, {"date": view["date"], "done": view["done"], "due": view["due"],
                 "habits": [{**_card_json(c), "state": c["period"]["state"] if c["period"] else None, "due": c["due"]}
-                           for c in view["habits"]]}, "\n".join(lines))
+                           for c in view["habits"]]}, "\n".join(lines) + _review_footer(store, today))
     return 0
 
 
@@ -330,6 +352,10 @@ def _habit_values(args: argparse.Namespace, kind_hint: str | None, goal_hint: st
 
     if args.no_target:
         v["goal"], v["target"] = "none", None
+    elif args.avoid:
+        v.update(kind="check", goal="at_most", target=0, period="day")
+    elif args.between:
+        v["goal"], v["target"], v["target_hi"] = "between", amount(args.between[0]), amount(args.between[1])
     elif args.at_most is not None:
         v["goal"], v["target"] = "at_most", amount(args.at_most)
     elif args.target is not None:
@@ -341,15 +367,30 @@ def _habit_values(args: argparse.Namespace, kind_hint: str | None, goal_hint: st
         v["partial"] = amount(args.partial)
     if args.partial_label is not None:
         v["partial_label"] = args.partial_label
+    if args.caveat is not None:
+        v["caveat"] = args.caveat
+    if args.no_caveat:
+        v["caveat"] = ""
+    if args.no_derive:
+        v["derive"] = None
     if args.alias:
         v["aliases"] = list(v.get("aliases") or []) + args.alias
     return v
+
+
+def _derive_values(store: Store, args: argparse.Namespace, values: dict[str, Any]) -> None:
+    if args.derive_from:
+        parts = [x.strip() for x in args.derive_from.split(",")]
+        if len(parts) != 2:
+            raise CliError("--derive-from takes BEDTIME,WAKEUP (two habit names)")
+        values["derive"] = {"type": "sleep", "bed": H.find_habit(store, parts[0])["id"], "wake": H.find_habit(store, parts[1])["id"]}
 
 
 def cmd_add_habit(args: argparse.Namespace) -> int:
     store = _store(args)
     values = _habit_values(args, None)
     values["name"] = args.name
+    _derive_values(store, args, values)
     if "kind" not in values:
         values["kind"] = "check"
     h = H.create_habit(store, values)
@@ -362,6 +403,7 @@ def cmd_edit_habit(args: argparse.Namespace) -> int:
     store = _store(args)
     h = H.find_habit(store, args.habit)
     values = _habit_values(args, h["kind"], h["goal"])
+    _derive_values(store, args, values)
     if args.alias:
         values["aliases"] = h["aliases"] + args.alias
     if args.remove_alias:
@@ -389,6 +431,106 @@ def cmd_templates(args: argparse.Namespace) -> int:
         lines.append(f"{t['key']:<10} {t['name']} ({t['kind']}{', ' + t['unit'] if t.get('unit') else ''}) - "
                      f"{H.describe_target(hh)} [{t['category']}]")
     _out(args, TEMPLATES, "\n".join(lines) + "\n\nUse one with: momentum add-habit NAME --template KEY [overrides]")
+    return 0
+
+
+# -- review, breaks, routines, insights, export / import ----------------------------------------------
+def cmd_gaps(args: argparse.Namespace) -> int:
+    store = _store(args)
+    today = date.today()
+    week = None
+    if args.week == "this":
+        week = D.period_start(today, "week", store.week_start())
+    elif args.week == "last":
+        week = D.period_start(today, "week", store.week_start()) - timedelta(days=7)
+    elif args.week:
+        week = D.period_start(D.parse_day(args.week, today), "week", store.week_start())
+    rv = analytics.review(store, today=today, week=week)
+    lines = [f"Week {rv['label']} ({rv['week_start']} to {rv['week_end']}):"]
+    for g in rv["gaps"]:
+        if g["week"]:
+            lines.append(f"- {g['habit']['name']}: nothing logged all week")
+        else:
+            lines.append(f"- {g['habit']['name']}: " + ", ".join(_day_words(d, today) for d in g["days"]))
+    if not rv["gaps"]:
+        lines.append("Nothing missing: every due day has something logged.")
+    else:
+        lines.append("Ask the user what happened on those days, then log it with --date (or `momentum away` if they were away).")
+    _out(args, rv, "\n".join(lines))
+    return 0
+
+
+def cmd_away(args: argparse.Namespace) -> int:
+    store = _store(args)
+    ids = [H.find_habit(store, n)["id"] for n in args.habit or []]
+    b = H.add_break(store, args.first, args.last, kind=args.kind, label=args.label or "", habit_ids=ids)
+    _out(args, b, f"Added break #{b['id']}: {H.break_words(store, b)}. Those days count neither for nor against.")
+    return 0
+
+
+def cmd_breaks(args: argparse.Namespace) -> int:
+    store = _store(args)
+    if args.delete:
+        if not H.delete_break(store, args.delete):
+            raise CliError(f"no break #{args.delete}")
+        _out(args, {"deleted": args.delete}, f"Removed break #{args.delete}.")
+        return 0
+    bs = store.breaks()
+    _out(args, bs, "\n".join(f"#{b['id']} {H.break_words(store, b)}" for b in bs) or "No breaks.")
+    return 0
+
+
+def cmd_routine(args: argparse.Namespace) -> int:
+    store = _store(args)
+    if args.action == "add":
+        r = H.create_routine(store, {"name": args.name, "items": args.item or [], "aliases": args.alias or []})
+        _out(args, r, f"Created routine {r['name']} ({len(r['items'])} habits). Log it with: momentum log \"{r['name']}\"")
+        return 0
+    r = H.find_routine(store, args.name)
+    if not r:
+        raise CliError(f"no routine {args.name!r}")
+    H.delete_routine(store, r["id"])
+    _out(args, {"deleted": r["id"]}, f"Deleted routine {r['name']}.")
+    return 0
+
+
+def cmd_routines(args: argparse.Namespace) -> int:
+    store = _store(args)
+    names = {h["id"]: h["name"] for h in store.habits(include_archived=True)}
+    rs = store.routines()
+    _out(args, rs, "\n".join(
+        f"{r['name']}: " + ", ".join(names.get(i["habit_id"], "?") + (f"={i['value']}" if i.get("value") else "") for i in r["items"])
+        + (f" (aliases: {', '.join(r['aliases'])})" if r["aliases"] else "") for r in rs) or "No routines.")
+    return 0
+
+
+def cmd_insights(args: argparse.Namespace) -> int:
+    store = _store(args)
+    today = date.today()
+    res = analytics.insights(store, today - timedelta(days=max(14, args.days) - 1), today, today=today)
+    lines = [f"- {i['words']} ({i['n_yes']} vs {i['n_no']} days)" for i in res["insights"]]
+    _out(args, res, ("Patterns, not proof of cause:\n" + "\n".join(lines)) if lines else "No clear patterns yet (they need a few weeks of logs).")
+    return 0
+
+
+def cmd_export(args: argparse.Namespace) -> int:
+    text = transfer.export_csv(_store(args))
+    if args.out:
+        Path(args.out).write_text(text, encoding="utf-8")
+        print(f"Wrote {text.count(chr(10)) - 1} entries to {args.out}")
+    else:
+        sys.stdout.write(text)
+    return 0
+
+
+def cmd_import(args: argparse.Namespace) -> int:
+    store = _store(args)
+    text = Path(args.file).read_text(encoding="utf-8-sig")
+    res = transfer.import_csv(store, text, habit=args.habit, date_col=args.date_col, value_col=args.value_col,
+                              habit_col=args.habit_col, mode="add" if args.add else "set", dry_run=args.dry_run)
+    head = "Would import" if args.dry_run else "Imported"
+    lines = [f"{head} {res['items']} day values from {res['rows']} rows."] + [f"  {p['date']} {p['habit']}: {p['value']}" for p in res["preview"][:10]]
+    _out(args, res, "\n".join(lines))
     return 0
 
 
@@ -433,6 +575,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--date", "-d", help="today (default), yesterday, a weekday, '3 days ago' or YYYY-MM-DD")
     p.add_argument("--note", "-n", help="a note on the entry")
     p.add_argument("--set", action="store_true", help="replace that day's value instead of adding to it")
+    p.add_argument("--tag", "-t", action="append", help="a context word on the entries (travel, ill): repeatable")
     p.set_defaults(fn=cmd_log)
 
     p = sub.add_parser("batch", parents=[common], help="log a JSON list of items (file or - for stdin)")
@@ -478,6 +621,12 @@ def build_parser() -> argparse.ArgumentParser:
         g.add_argument("--target", help="at least this much per period (durations: 20m, 1h30; times: by 23:30)")
         g.add_argument("--at-most", help="no more than this per period")
         g.add_argument("--no-target", action="store_true", help="just track it")
+        g.add_argument("--between", nargs=2, metavar=("LOW", "HIGH"), help="a range: 7h 9h, 1800 2200, 06:30 07:30")
+        g.add_argument("--avoid", action="store_true", help="something to avoid: log only slips, a day with nothing logged is clean")
+        p.add_argument("--caveat", help="what doesn't count against the goal, in words (\"10 min to message a friend is fine\")")
+        p.add_argument("--no-caveat", action="store_true")
+        p.add_argument("--derive-from", metavar="BEDTIME,WAKEUP", help="duration habits: work it out from these two time habits")
+        p.add_argument("--no-derive", action="store_true")
         p.add_argument("--partial", help="a looser second threshold that counts as partly met (bed by 00:30; under 2500 kcal)")
         p.add_argument("--partial-label", help="what partly met means, e.g. \"under maintenance\" or \"within 30 min\"")
         p.add_argument("--no-partial", action="store_true", help="remove the partly-met threshold")
@@ -493,6 +642,50 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("templates", parents=[common], help="ready-made habits")
     p.set_defaults(fn=cmd_templates)
+
+    p = sub.add_parser("gaps", parents=[common], help="days nothing was logged in a week (default: the week under review)")
+    p.add_argument("--week", help="this | last | a date in the week")
+    p.set_defaults(fn=cmd_gaps)
+
+    p = sub.add_parser("away", parents=[common], help="add a break (vacation, sick days): days that count neither way")
+    p.add_argument("first", help="first day: YYYY-MM-DD, today, tomorrow, next friday, 20/12")
+    p.add_argument("last", nargs="?", help="last day (default: the same day)")
+    p.add_argument("--kind", choices=H.BREAK_KINDS, default="vacation")
+    p.add_argument("--label", help="e.g. Lisbon, flu")
+    p.add_argument("--habit", action="append", help="only for this habit (repeatable); default every habit")
+    p.set_defaults(fn=cmd_away)
+
+    p = sub.add_parser("breaks", parents=[common], help="list breaks, or remove one")
+    p.add_argument("--delete", type=int, metavar="ID")
+    p.set_defaults(fn=cmd_breaks)
+
+    p = sub.add_parser("routine", parents=[common], help="add or delete a routine (several habits logged by one name)")
+    p.add_argument("action", choices=["add", "delete"])
+    p.add_argument("name")
+    p.add_argument("--item", action="append", help="a habit, optionally with a value: floss, water=1, meditation=10m")
+    p.add_argument("--alias", action="append")
+    p.set_defaults(fn=cmd_routine)
+
+    p = sub.add_parser("routines", parents=[common], help="list routines")
+    p.set_defaults(fn=cmd_routines)
+
+    p = sub.add_parser("insights", parents=[common], help="patterns between habits")
+    p.add_argument("--days", type=int, default=90)
+    p.set_defaults(fn=cmd_insights)
+
+    p = sub.add_parser("export", parents=[common], help="all entries as CSV")
+    p.add_argument("--out", help="file to write (default: print)")
+    p.set_defaults(fn=cmd_export)
+
+    p = sub.add_parser("import", parents=[common], help="entries from a CSV (date, habit, value) or one habit's column")
+    p.add_argument("file")
+    p.add_argument("--habit", help="every row is this habit (then only date and value columns are needed)")
+    p.add_argument("--date-col")
+    p.add_argument("--value-col")
+    p.add_argument("--habit-col")
+    p.add_argument("--add", action="store_true", help="add to each day instead of replacing it")
+    p.add_argument("--dry-run", action="store_true", help="show what would be imported")
+    p.set_defaults(fn=cmd_import)
 
     p = sub.add_parser("install-skill", parents=[common], help="install the Claude Code skill (~/.claude/skills/momentum)")
     p.add_argument("--dest", help="folder to write SKILL.md into")

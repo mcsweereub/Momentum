@@ -59,6 +59,7 @@ const SOURCE: Record<Source, [string, string]> = {
   app: ["You", "Logged in the app"],
   claude: ["Claude", "Logged by Claude Code from what you dictated"],
   cli: ["CLI", "Logged from the command line"],
+  import: ["Import", "Imported from a file"],
   demo: ["Demo", "Made-up demo data"],
 };
 
@@ -77,6 +78,7 @@ const STATE_WORDS: Record<State, [string, string]> = {
   missed: ["✗", "missed"],
   pending: ["…", "in progress"],
   rest: ["–", "day off"],
+  away: ["⇢", "away (break)"],
   none: ["·", "no data"],
   before: ["", "before the habit started"],
 };
@@ -87,7 +89,7 @@ export function StateDots({ recent, color }: { recent: { label: string; state: S
     <span className="mom-dots" aria-label={recent.map((r) => `${r.label}: ${STATE_WORDS[r.state][1]}`).join(", ")}>
       {recent.map((r, i) => (
         <span key={i} className={`mom-dot-st st-${r.state}`} style={r.state === "met" ? { background: color, borderColor: color } : r.state === "partial" ? { background: tint(color), borderColor: color } : r.state === "pending" ? { borderColor: color } : undefined} title={`${r.label}: ${STATE_WORDS[r.state][1]}`}>
-          {r.state === "met" ? "✓" : r.state === "partial" ? "~" : ""}
+          {r.state === "met" ? "✓" : r.state === "partial" ? "~" : r.state === "away" ? "⇢" : ""}
         </span>
       ))}
     </span>

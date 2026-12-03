@@ -14,6 +14,18 @@ Claude Code what you did, and Momentum shows your streaks and how consistent you
   ("bed by 23:30; by midnight is partly met", "2,000 kcal; under 2,500 maintenance is partly met").
   Partly met counts half towards consistency and neither extends nor breaks a streak. Each day also
   gets a margin ("20m early", "300 kcal over"), shown in the app, the tables and Claude's replies.
+- **Ranges, avoid habits and caveats**: "sleep between 7 and 9 hours" (too little and too much both
+  miss); "no social media", where you log only slips and an empty day counts as clean; and a caveat in
+  words ("10 minutes to message a friend is fine") that Claude applies before logging.
+- **Breaks**: vacations and sick days (past or booked ahead, for all habits or some) count neither for
+  nor against: streaks survive, and weekly targets shrink to the days you were around.
+- **End-of-week review instead of reminders**: on the week's last day (and the first days of the next)
+  Today lists the due days with nothing logged; Claude asks about them when you next log.
+- **Sleep worked out** from your bedtime and wake-up time; **routines** that log several habits at once;
+  **typed logging** on Today ("3 water, gym, bed 23:40"); **tags** on entries (travel, ill).
+- **Insights**: patterns between habits and tags ("on days you exercise, mood averages 7.4 vs 6.1"),
+  with the number of days behind each; **weight trend** with a projected date for a target.
+- **CSV export and import** (a backup, or a phone/watch export for one habit).
 - **Charts**: streaks, a rolling consistency line, values against the target, calendar heatmaps, and a
   Progress page across every habit. Every chart has a table view.
 - **Dictation through Claude Code**: "log 3 glasses of water, a 5k run and mood 7" and Claude logs it

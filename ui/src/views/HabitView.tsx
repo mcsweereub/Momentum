@@ -6,7 +6,20 @@ import { addDays, fmtValue, longDate, marginWords, parseIso, plural, shortDate, 
 import type { Habit, HabitStats, State } from "../types";
 
 /** Habits graded by how well, not just met or missed: times of day and those with a "partly met" threshold. */
-const graded = (h: Habit) => h.goal !== "none" && h.target != null && (h.kind === "time" || h.partial != null);
+const graded = (h: Habit) => h.goal !== "none" && h.target != null && (h.kind === "time" || h.partial != null || h.goal === "between");
+const isAvoid = (h: Habit) => h.kind === "check" && h.goal === "at_most" && h.period === "day" && !h.target;
+/** The fitted trend line's value at each date (null outside the fitted window). */
+function trendValues(data: HabitStats, dates: string[]): (number | null)[] {
+  const t = data.trend;
+  if (!t) return dates.map(() => null);
+  const a = parseIso(t.from).getTime();
+  const b = parseIso(t.to).getTime();
+  return dates.map((d) => {
+    const x = parseIso(d).getTime();
+    if (x < a || x > b) return null;
+    return t.start_value + ((t.end_value - t.start_value) * (x - a)) / (b - a || 1);
+  });
+}
 /** The value on the chart axis: times wrap around the target (00:45 plots after 23:40). */
 const axisValue = (h: Habit, d: { value: number | null; x?: number | null }) => (h.kind === "time" ? (d.x ?? null) : d.value);
 /** Columns: the habit colour when met, lighter when partly met, grey otherwise. */
@@ -40,7 +53,7 @@ export function HabitView({ shell, habitId }: { shell: Shell; habitId: number })
             {h.name}
           </>
         }
-        sub={`${data.target_words} · ${data.current.progress_words}${h.category ? ` · ${h.category}` : ""}`}
+        sub={`${data.target_words} · ${data.current.progress_words}${h.category ? ` · ${h.category}` : ""}${h.caveat ? ` · caveat: ${h.caveat}` : ""}${h.derive ? " · worked out from bedtime and wake-up" : ""}`}
       >
         <RangePicker value={range} onChange={setRange} />
         <button onClick={() => setEditing((e) => !e)}>{editing ? "Close" : "Edit"}</button>
@@ -63,9 +76,13 @@ export function HabitView({ shell, habitId }: { shell: Shell; habitId: number })
         </div>
       )}
       <div className="mom-kpis mom-kpis-4">
-        <StatTile label="Current streak" value={plural(data.streak.current, data.streak.unit)} note={`best: ${plural(data.streak.best, data.streak.unit)}`} />
+        {data.since_slip != null ? (
+          <StatTile label="Clean for" value={plural(data.since_slip, "day")} note={`best clean run: ${plural(data.streak.best, "day")}`} />
+        ) : (
+          <StatTile label="Current streak" value={plural(data.streak.current, data.streak.unit)} note={`best: ${plural(data.streak.best, data.streak.unit)}`} />
+        )}
         <StatTile
-          label={h.goal === "none" ? "Logged" : "Target met"}
+          label={h.goal === "none" ? "Logged" : isAvoid(h) ? "Clean days" : "Target met"}
           value={cons.pct == null ? "–" : `${Math.round(cons.pct)}%`}
           note={
             cons.met + cons.partial + cons.missed
@@ -74,11 +91,17 @@ export function HabitView({ shell, habitId }: { shell: Shell; habitId: number })
           }
         />
         <StatTile
-          label={summed && h.kind !== "check" ? "Average a day" : h.kind === "check" ? "Days done" : "Average"}
+          label={summed && h.kind !== "check" ? "Average a day" : isAvoid(h) ? "Slips" : h.kind === "check" ? "Days done" : "Average"}
           value={h.kind === "check" ? String(s.logged_days) : fmtValue(h, s.per_day)}
           note={h.kind === "check" ? `of ${plural(s.days, "day")}` : summed && s.total != null ? `${fmtValue(h, s.total)} in total` : `${plural(s.logged_days, "day")} logged`}
         />
-        {graded(h) ? (
+        {data.trend ? (
+          <StatTile
+            label="Trend (8 weeks)"
+            value={`${data.trend.per_week < 0 ? "−" : "+"}${fmtValue(h, Math.abs(data.trend.per_week))} / week`}
+            note={data.trend.words.split("; ")[1] ?? `latest ${latest ? fmtValue(h, latest.value) : "–"}`}
+          />
+        ) : graded(h) && h.goal !== "between" ? (
           <StatTile label="On average" value={s.margin_words || "–"} note={s.margin_words ? `against ${h.kind === "time" ? "the" : "your"} target, finished ${data.streak.unit}s` : "no finished periods yet"} />
         ) : summed || h.kind === "check" ? (
           <StatTile
@@ -97,7 +120,9 @@ export function HabitView({ shell, habitId }: { shell: Shell; habitId: number })
       <ChartCard
         title="Calendar"
         caption={
-          !heatByValue && daily && h.goal !== "none"
+          isAvoid(h)
+            ? "Each square is a day: filled when clean, outlined on a slip."
+            : !heatByValue && daily && h.goal !== "none"
             ? `Each square is a day: filled when the target was met${h.partial != null ? ", lighter when partly met" : ""}, outlined when it was missed, a dot on days off.`
             : heatByValue
               ? `Each square is a day; darker = more${h.unit ? ` ${h.unit}` : ""}.`
@@ -144,7 +169,8 @@ function ValueChart({ data, shell }: { data: HabitStats; shell: Shell }) {
   const ref =
     h.target != null && h.goal !== "none" && h.kind !== "check"
       ? [
-          { value: h.target, label: `${h.kind === "time" ? (h.goal === "at_most" ? "by" : "from") : h.goal === "at_most" ? "limit" : "target"} ${compact(h.target, unit)}`, color: FG },
+          { value: h.target, label: `${h.goal === "between" ? "low" : h.kind === "time" ? (h.goal === "at_most" ? "by" : "from") : h.goal === "at_most" ? "limit" : "target"} ${compact(h.target, unit)}`, color: FG },
+          ...(h.goal === "between" && data.hi_x != null && h.target_hi != null ? [{ value: data.hi_x, label: `high ${compact(h.target_hi, unit)}`, color: FG }] : []),
           ...(h.partial != null && data.partial_x != null ? [{ value: data.partial_x, label: `${h.partial_label || "partly"} ${compact(h.partial, unit)}`, color: MUTED }] : []),
         ]
       : [];
@@ -160,7 +186,10 @@ function ValueChart({ data, shell }: { data: HabitStats; shell: Shell }) {
           <LineChart
             labels={ps.map((p) => p.label)}
             details={ps.map((p) => `${h.period === "week" ? "Week of " : ""}${longDate(p.start)}`)}
-            series={[{ id: "v", label: h.name, color, values: ps.map((p) => axisValue(h, p)) }]}
+            series={[
+              { id: "v", label: h.name, color, values: ps.map((p) => axisValue(h, p)) },
+              ...(data.trend ? [{ id: "trend", label: "Trend", color: MUTED, values: trendValues(data, ps.map((p) => p.start)), emphasis: "context" as const }] : []),
+            ]}
             refs={ref}
             unit={unit}
             format={fmt}
@@ -211,11 +240,11 @@ function ValueChart({ data, shell }: { data: HabitStats; shell: Shell }) {
       v: h.kind === "check" ? w.sum : summed ? w.sum / Math.max(1, w.due) : w.n ? w.sum / w.n : null,
       due: w.due,
     }));
-    const per = h.kind === "check" ? "Days done each week" : summed ? "Average a day, by week" : "Weekly average";
+    const per = isAvoid(h) ? "Slips each week" : h.kind === "check" ? "Days done each week" : summed ? "Average a day, by week" : "Weekly average";
     return (
       <ChartCard
         title={per}
-        caption={h.kind === "check" ? "How many days you did it each week; the line is the days it was due." : "Long ranges are shown by week so the trend reads; the line is the daily target."}
+        caption={isAvoid(h) ? "How many days you slipped each week; fewer is better." : h.kind === "check" ? "How many days you did it each week; the line is the days it was due." : "Long ranges are shown by week so the trend reads; the line is the daily target."}
         table={
           <DataTable
             rows={[...rows].reverse()}
@@ -232,7 +261,7 @@ function ValueChart({ data, shell }: { data: HabitStats; shell: Shell }) {
             labels={rows.map((r) => shortDate(r.wk))}
             details={rows.map((r) => `Week of ${longDate(r.wk)}`)}
             series={[{ id: "v", label: h.name, color, values: rows.map((r) => r.v ?? 0) }]}
-            net={h.kind === "check" ? rows.map((r) => r.due) : undefined}
+            net={h.kind === "check" && !isAvoid(h) ? rows.map((r) => r.due) : undefined}
             netLabel="days due"
             refs={ref}
             unit={h.kind === "check" ? "number" : unit}
@@ -297,6 +326,7 @@ function ValueChart({ data, shell }: { data: HabitStats; shell: Shell }) {
         series={[
           { id: "day", label: "Day", color: MUTED, values: vals, emphasis: "context" },
           { id: "avg", label: "7-day avg", color, values: avg },
+          ...(data.trend ? [{ id: "trend", label: "Trend", color: FG, values: trendValues(data, days.map((d) => d.date)), emphasis: "context" as const }] : []),
         ]}
         refs={ref}
         unit={unit}

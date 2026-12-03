@@ -19,23 +19,33 @@ A target can have a second, looser threshold (`partial`, named by `partial_label
 "partly met" (bed within 30 minutes of midnight; calories over the 2,000 target but under 2,500
 maintenance). How well a period went is also given as a margin: by how much it beat or missed the
 target (20 min early, 150 kcal under).
+
+Goals: at_least / at_most a target, `between` a low (target) and high (target_hi) end ("sleep 7 to 9
+hours"), or none. A daily done/not-done habit with "at most 0" is an *avoid* habit: you log slips,
+and a day with nothing logged is clean. A `caveat` says, in words, what doesn't count against the
+goal ("10 minutes to message a friend is fine"); Claude reads it before logging.
+
+A habit can be worked out from others (`derive`): sleep = wake-up time minus the previous evening's
+bedtime. Those entries are marked `auto`, written here whenever a bedtime or wake-up is logged, and
+give way to a sleep logged by hand.
 """
 
 from __future__ import annotations
 
 import json
 import re
-from datetime import date
+from datetime import date, timedelta
 from typing import Any
 
-from .dates import ALL_DAYS, DateError, iso, parse_day
-from .store import Store, now
+from .dates import ALL_DAYS, DateError, iso, parse_any_day, parse_day
+from .store import Store, decode_entry, now
 
 KINDS = ("check", "count", "amount", "duration", "scale", "time")
 AGGREGATES = ("sum", "avg", "last", "max")
-GOALS = ("at_least", "at_most", "none")
+GOALS = ("at_least", "at_most", "between", "none")
 PERIODS = ("day", "week", "month")
-SOURCES = ("app", "claude", "cli", "demo")
+SOURCES = ("app", "claude", "cli", "import", "demo")
+BREAK_KINDS = ("vacation", "sick", "other")
 DEFAULT_AGGREGATE = {"check": "sum", "count": "sum", "amount": "sum", "duration": "sum", "scale": "avg", "time": "last"}
 MAX_VALUE = 1e9
 DAY_MIN = 1440
@@ -101,8 +111,15 @@ class Ambiguous(HabitError):
 
 
 # -- habits ------------------------------------------------------------------------------------
-HABIT_FIELDS = ("name", "kind", "unit", "aggregate", "goal", "target", "partial", "partial_label", "period", "days", "scale_max", "category",
-                "color", "aliases", "description", "sort", "archived")
+HABIT_FIELDS = ("name", "kind", "unit", "aggregate", "goal", "target", "target_hi", "partial", "partial_label", "caveat", "derive",
+                "period", "days", "scale_max", "category", "color", "aliases", "description", "sort", "archived")
+_COLS = ("name", "kind", "unit", "aggregate", "goal", "target", "target_hi", "partial", "partial_label", "caveat", "derive", "period",
+         "days", "scale_max", "category", "color", "aliases", "description", "sort", "archived")
+
+
+def is_avoid(habit: dict[str, Any]) -> bool:
+    """A daily done/not-done habit with "at most 0": entries are slips, an empty day is clean."""
+    return habit["kind"] == "check" and habit["goal"] == "at_most" and habit["period"] == "day" and not habit.get("target")
 
 
 def clean_habit(values: dict[str, Any], existing: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -170,10 +187,25 @@ def clean_habit(values: dict[str, Any], existing: dict[str, Any] | None = None) 
                 raise HabitError("a time target is minutes after midnight, 0 to 1439 (00:00 to 23:59)")
         elif goal == "at_least" and target == 0:
             raise HabitError("'at least 0' is always met: give a target above 0, or set the goal to 'none'")
+    hi = h.get("target_hi")
+    if goal == "between":
+        if kind == "check":
+            raise HabitError("a done/not-done habit can't have a range: use at least or at most")
+        if hi is None:
+            raise HabitError("a range needs a high end too (between LOW and HIGH)")
+        hi = float(hi)
+        if kind == "time":
+            if not 0 <= hi < DAY_MIN or rel_minutes(hi, target) == 0:
+                raise HabitError("the range's end has to be another time of day, 00:00 to 23:59")
+        elif not target < hi <= MAX_VALUE:
+            raise HabitError("the high end of the range has to be above the low end")
+    else:
+        hi = None
+    h["target_hi"] = hi
     h["target"] = target
     # the looser second threshold: reaching it (but not the target) is "partly met"
     partial = h.get("partial")
-    if partial is None or goal == "none" or (kind == "check" and period == "day"):
+    if partial is None or goal in ("none", "between") or (kind == "check" and period == "day"):
         partial = None
     else:
         partial = float(partial)
@@ -197,6 +229,16 @@ def clean_habit(values: dict[str, Any], existing: dict[str, Any] | None = None) 
     if not 1 <= days <= ALL_DAYS:
         raise HabitError("pick at least one weekday")
     h["days"] = days if period == "day" else ALL_DAYS
+    h["caveat"] = re.sub(r"\s+", " ", str(h.get("caveat") or "")).strip()[:200]
+    d = h.get("derive")
+    if isinstance(d, str):
+        d = json.loads(d) if d.strip() else None
+    if d:
+        if kind != "duration" or not isinstance(d, dict) or d.get("type") != "sleep" \
+                or not isinstance(d.get("bed"), int) or not isinstance(d.get("wake"), int) or d["bed"] == d["wake"]:
+            raise HabitError("only a duration habit can be worked out, from a bedtime and a wake-up habit")
+        d = {"type": "sleep", "bed": d["bed"], "wake": d["wake"]}
+    h["derive"] = d or None
     h["category"] = str(h.get("category") or "").strip()[:40]
     h["description"] = str(h.get("description") or "").strip()[:300]
     color = int(h.get("color") or 0)
@@ -219,13 +261,20 @@ def _has_entries_hint(existing: dict[str, Any]) -> bool:
     return bool(existing.get("_entries"))
 
 
-def _check_alias_clash(store: Store, h: dict[str, Any], hid: int | None) -> None:
+def _check_alias_clash(store: Store, h: dict[str, Any], hid: int | None, routine_id: int | None = None) -> None:
+    """Names and aliases are unique across habits and routines, so a spoken name means one thing.
+    `hid` / `routine_id` = the habit or routine being edited (its own names don't clash)."""
     taken: dict[str, str] = {}
     for other in store.habits(include_archived=True):
-        if other["id"] == hid:
+        if other["id"] == hid and routine_id is None:
             continue
         for n in [other["name"], *other["aliases"]]:
             taken[norm(n)] = other["name"]
+    for r in store.routines():
+        if r["id"] == routine_id:
+            continue
+        for n in [r["name"], *r["aliases"]]:
+            taken[norm(n)] = r["name"]
     for n in [h["name"], *h["aliases"]]:
         if norm(n) in taken:
             raise HabitError(f"{n!r} is already used by {taken[norm(n)]!r}")
@@ -239,14 +288,26 @@ def create_habit(store: Store, values: dict[str, Any], *, today: date | None = N
         h["color"] = min(range(8), key=lambda s: (used.count(s), s))
     if "sort" not in values:
         h["sort"] = ((store.one("SELECT MAX(sort) AS m FROM habits") or {}).get("m") or 0) + 1
-    hid = store.x(
-        "INSERT INTO habits(name, kind, unit, aggregate, goal, target, partial, partial_label, period, days, scale_max, category, color, aliases,"
-        " description, sort, archived, demo, start_date, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-        (h["name"], h["kind"], h["unit"], h["aggregate"], h["goal"], h["target"], h["partial"], h["partial_label"], h["period"], h["days"], h["scale_max"],
-         h["category"], h["color"], json.dumps(h["aliases"]), h["description"], h["sort"], int(h["archived"]), int(demo),
-         iso(today or date.today()), now()),
-    )
+    _check_derive(store, h, None)
+    cols = ", ".join(_COLS)
+    hid = store.x(f"INSERT INTO habits({cols}, demo, start_date, created_at) VALUES ({', '.join('?' * (len(_COLS) + 3))})",
+                  (*_row(h), int(demo), iso(today or date.today()), now()))
     return store.habit(hid)  # type: ignore[return-value]
+
+
+def _row(h: dict[str, Any]) -> tuple[Any, ...]:
+    enc = {"aliases": json.dumps(h["aliases"]), "derive": json.dumps(h["derive"]) if h["derive"] else "", "archived": int(h["archived"])}
+    return tuple(enc.get(c, h[c]) for c in _COLS)
+
+
+def _check_derive(store: Store, h: dict[str, Any], hid: int | None) -> None:
+    d = h.get("derive")
+    if not d:
+        return
+    for key in ("bed", "wake"):
+        src = store.habit(d[key])
+        if not src or src["kind"] != "time" or src["id"] == hid:
+            raise HabitError(f"to work out {h['name']}, the {'bedtime' if key == 'bed' else 'wake-up'} has to be a time-of-day habit")
 
 
 def update_habit(store: Store, hid: int, values: dict[str, Any]) -> dict[str, Any]:
@@ -256,17 +317,37 @@ def update_habit(store: Store, hid: int, values: dict[str, Any]) -> dict[str, An
     existing["_entries"] = bool(store.one("SELECT 1 AS x FROM entries WHERE habit_id = ? LIMIT 1", (hid,)))
     h = clean_habit(values, existing)
     _check_alias_clash(store, h, hid)
-    store.x(
-        "UPDATE habits SET name=?, kind=?, unit=?, aggregate=?, goal=?, target=?, partial=?, partial_label=?, period=?, days=?, scale_max=?, category=?,"
-        " color=?, aliases=?, description=?, sort=?, archived=? WHERE id=?",
-        (h["name"], h["kind"], h["unit"], h["aggregate"], h["goal"], h["target"], h["partial"], h["partial_label"], h["period"], h["days"], h["scale_max"],
-         h["category"], h["color"], json.dumps(h["aliases"]), h["description"], h["sort"], int(h["archived"]), hid),
-    )
+    _check_derive(store, h, hid)
+    with store.transaction():
+        store.x(f"UPDATE habits SET {', '.join(c + '=?' for c in _COLS)} WHERE id=?", (*_row(h), hid))
+        if existing.get("derive") != h["derive"]:
+            store.x("DELETE FROM entries WHERE habit_id = ? AND auto = 1", (hid,))
+            if h["derive"]:
+                rederive_all(store, store.habit(hid))  # type: ignore[arg-type]
     return store.habit(hid)  # type: ignore[return-value]
 
 
 def delete_habit(store: Store, hid: int) -> int:
-    return store.x("DELETE FROM habits WHERE id = ?", (hid,))
+    """Its entries go with it; routines and breaks forget it; a sleep worked out from it stops."""
+    with store.transaction():
+        for r in store.routines():
+            items = [i for i in r["items"] if i["habit_id"] != hid]
+            if len(items) != len(r["items"]):
+                if items:
+                    store.x("UPDATE routines SET items = ? WHERE id = ?", (json.dumps(items), r["id"]))
+                else:
+                    store.x("DELETE FROM routines WHERE id = ?", (r["id"],))
+        for b in store.breaks():
+            if hid in b["habits"]:
+                rest = [i for i in b["habits"] if i != hid]
+                if rest:
+                    store.x("UPDATE breaks SET habits = ? WHERE id = ?", (json.dumps(rest), b["id"]))
+                else:
+                    store.x("DELETE FROM breaks WHERE id = ?", (b["id"],))
+        for h in store.habits(include_archived=True):
+            if h.get("derive") and hid in (h["derive"]["bed"], h["derive"]["wake"]):
+                store.x("UPDATE habits SET derive = '' WHERE id = ?", (h["id"],))
+        return store.x("DELETE FROM habits WHERE id = ?", (hid,))
 
 
 # -- matching what was said to a habit --------------------------------------------------------
@@ -385,8 +466,21 @@ def check_value(habit: dict[str, Any], value: float, mode: str) -> float:
 
 
 # -- logging (the one write path for entries) ----------------------------------------------------
+def clean_tags(tags: list[str] | str | None) -> list[str]:
+    """'travel, ill' or ['Travel'] -> ['travel', 'ill']: short lowercase words, at most 8."""
+    if isinstance(tags, str):
+        tags = [tags]
+    out: list[str] = []
+    for t in (part for item in tags or [] for part in re.split(r"[,;]", str(item))):
+        t = re.sub(r"[^a-z0-9 _-]+", "", str(t).lower()).strip()[:24]
+        if t and t not in out:
+            out.append(t)
+    return out[:8]
+
+
 def log(store: Store, habit: dict[str, Any], value: float | None = None, *, day: date | str | None = None,
-        note: str = "", mode: str = "add", source: str = "app", today: date | None = None) -> dict[str, Any]:
+        note: str = "", mode: str = "add", source: str = "app", today: date | None = None,
+        tags: list[str] | str | None = None) -> dict[str, Any]:
     """Add an entry (mode 'add'), or replace the day's entries with one value (mode 'set'; 0 on a
     summed habit clears the day). A done/not-done habit is done at most once a day: adding it
     again keeps the existing entry. Returns {entry, created, removed, day_value}."""
@@ -404,14 +498,17 @@ def log(store: Store, habit: dict[str, Any], value: float | None = None, *, day:
         raise HabitError(f"{d.isoformat()} is in the future")
     v = check_value(habit, 1.0 if value is None and habit["kind"] == "check" else parse_value(habit, value), mode)
     note = (note or "").strip()[:500]
+    tag_list = clean_tags(tags)
     ds = iso(d)
     out: dict[str, Any] = {"entry": None, "created": False, "removed": 0}
     with store.transaction():
+        if habit.get("derive"):  # logged by hand: it replaces the worked-out value for that day
+            store.x("DELETE FROM entries WHERE habit_id = ? AND date = ? AND auto = 1", (habit["id"], ds))
         if mode == "set":
             out["removed"] = store.x("DELETE FROM entries WHERE habit_id = ? AND date = ?", (habit["id"], ds))
             clears = v == 0 and (habit["aggregate"] == "sum" or habit["kind"] == "scale")
             if not clears:
-                out["entry"] = _insert(store, habit["id"], ds, v, note, source)
+                out["entry"] = _insert(store, habit["id"], ds, v, note, source, tag_list)
                 out["created"] = True
         else:
             existing = (
@@ -422,19 +519,81 @@ def log(store: Store, habit: dict[str, Any], value: float | None = None, *, day:
                 if note and note not in existing["note"]:
                     joined = (existing["note"] + "; " + note).strip("; ")[:500]
                     store.x("UPDATE entries SET note = ? WHERE id = ?", (joined, existing["id"]))
-                out["entry"] = store.one("SELECT * FROM entries WHERE id = ?", (existing["id"],))
+                if tag_list:
+                    merged = clean_tags(json.loads(existing.get("tags") or "[]") + tag_list)
+                    store.x("UPDATE entries SET tags = ? WHERE id = ?", (json.dumps(merged), existing["id"]))
+                out["entry"] = decode_entry(store.one("SELECT * FROM entries WHERE id = ?", (existing["id"],)) or {})
             else:
-                out["entry"] = _insert(store, habit["id"], ds, v, note, source)
+                out["entry"] = _insert(store, habit["id"], ds, v, note, source, tag_list)
                 out["created"] = True
+        out["derived"] = _rederive_from(store, habit, ds, source)
     out["date"] = ds
     out["day_value"] = day_value(store, habit, ds)
     return out
 
 
-def _insert(store: Store, hid: int, ds: str, v: float, note: str, source: str) -> dict[str, Any]:
-    eid = store.x("INSERT INTO entries(habit_id, date, value, note, source, created_at) VALUES (?,?,?,?,?,?)",
-                  (hid, ds, v, note, source, now()))
-    return store.one("SELECT * FROM entries WHERE id = ?", (eid,))  # type: ignore[return-value]
+def _insert(store: Store, hid: int, ds: str, v: float, note: str, source: str, tags: list[str] | None = None,
+            auto: bool = False) -> dict[str, Any]:
+    eid = store.x("INSERT INTO entries(habit_id, date, value, note, source, tags, auto, created_at) VALUES (?,?,?,?,?,?,?,?)",
+                  (hid, ds, v, note, source, json.dumps(tags or []), int(auto), now()))
+    return decode_entry(store.one("SELECT * FROM entries WHERE id = ?", (eid,)) or {})
+
+
+# -- worked-out habits (sleep from bedtime + wake-up) ---------------------------------------------
+def _derived_from(store: Store, habit: dict[str, Any]) -> list[tuple[dict[str, Any], str]]:
+    """Habits worked out from this one, with the role it plays ('bed' or 'wake')."""
+    out = []
+    for h in store.habits(include_archived=True):
+        d = h.get("derive")
+        if d and habit["id"] in (d["bed"], d["wake"]):
+            out.append((h, "bed" if d["bed"] == habit["id"] else "wake"))
+    return out
+
+
+def _rederive_from(store: Store, habit: dict[str, Any], ds: str, source: str = "app") -> list[dict[str, Any]]:
+    """After a bedtime / wake-up on `ds` changed: redo the sleep it feeds. A bedtime on the evening
+    of D feeds the sleep logged on D + 1 (the day you wake up)."""
+    out = []
+    for target, role in _derived_from(store, habit):
+        day = date.fromisoformat(ds) + timedelta(days=1 if role == "bed" else 0)
+        r = rederive(store, target, iso(day), source)
+        if r:
+            out.append(r)
+    return out
+
+
+def rederive(store: Store, habit: dict[str, Any], ds: str, source: str = "app") -> dict[str, Any] | None:
+    """Work out `habit` (sleep) on `ds` = wake-up on ds - bedtime on the evening before. A value
+    logged by hand that day wins; a missing bedtime or wake-up clears the worked-out value."""
+    d = habit.get("derive")
+    if not d:
+        return None
+    bed_h, wake_h = store.habit(d["bed"]), store.habit(d["wake"])
+    if not bed_h or not wake_h:
+        return None
+    with store.transaction():
+        if store.one("SELECT 1 AS x FROM entries WHERE habit_id = ? AND date = ? AND auto = 0", (habit["id"], ds)):
+            return None
+        store.x("DELETE FROM entries WHERE habit_id = ? AND date = ? AND auto = 1", (habit["id"], ds))
+        bed = day_value(store, bed_h, iso(date.fromisoformat(ds) - timedelta(days=1)))
+        wake = day_value(store, wake_h, ds)
+        if bed is None or wake is None:
+            return None
+        minutes = (wake - bed) % DAY_MIN
+        if not minutes:
+            return None
+        note = f"from bedtime {fmt_clock(bed)} and wake-up {fmt_clock(wake)}"
+        e = _insert(store, habit["id"], ds, float(minutes), note, source if source in SOURCES else "app", auto=True)
+    return {"habit": habit["name"], "habit_id": habit["id"], "date": ds, "value": minutes, "entry": e}
+
+
+def rederive_all(store: Store, habit: dict[str, Any]) -> int:
+    """Fill a newly linked sleep habit in from every logged wake-up."""
+    d = habit.get("derive")
+    if not d:
+        return 0
+    days = [r["date"] for r in store.q("SELECT DISTINCT date FROM entries WHERE habit_id = ?", (d["wake"],))]
+    return sum(1 for ds in days if rederive(store, habit, ds))
 
 
 def update_entry(store: Store, eid: int, *, value: float | None = None, note: str | None = None,
@@ -453,16 +612,25 @@ def update_entry(store: Store, eid: int, *, value: float | None = None, note: st
             ds = iso(parse_day(day, today))
         except DateError as ex:
             raise HabitError(str(ex)) from ex
-    store.x("UPDATE entries SET value = ?, note = ?, date = ? WHERE id = ?",
-            (v, e["note"] if note is None else note.strip()[:500], ds, eid))
-    return store.one("SELECT * FROM entries WHERE id = ?", (eid,))  # type: ignore[return-value]
+    with store.transaction():
+        store.x("UPDATE entries SET value = ?, note = ?, date = ?, auto = 0 WHERE id = ?",
+                (v, e["note"] if note is None else note.strip()[:500], ds, eid))
+        for day in {e["date"], ds}:
+            _rederive_from(store, habit, day)
+    return decode_entry(store.one("SELECT * FROM entries WHERE id = ?", (eid,)) or {})
 
 
 def delete_entry(store: Store, eid: int) -> dict[str, Any] | None:
     e = store.one("SELECT * FROM entries WHERE id = ?", (eid,))
     if e:
-        store.x("DELETE FROM entries WHERE id = ?", (eid,))
-    return e
+        with store.transaction():
+            store.x("DELETE FROM entries WHERE id = ?", (eid,))
+            habit = store.habit(e["habit_id"])
+            if habit:
+                _rederive_from(store, habit, e["date"])
+                if e["auto"] == 0 and habit.get("derive"):  # the hand-logged sleep is gone: work it out again
+                    rederive(store, habit, e["date"])
+    return decode_entry(e) if e else None
 
 
 def combine(habit: dict[str, Any], values: list[float]) -> float | None:
@@ -529,7 +697,15 @@ def describe_target(habit: dict[str, Any]) -> str:
         return "just tracking"
     per = {"day": "a day", "week": "a week", "month": "a month"}[habit["period"]]
     t = habit["target"]
-    if habit["kind"] == "check":
+    if is_avoid(habit):
+        base = "avoid it (log slips)"
+    elif habit["goal"] == "between":
+        lo, hi = fmt_value(habit, t), fmt_value(habit, habit["target_hi"])
+        if habit["kind"] == "time":
+            base = f"between {lo} and {hi}" + (" every day" if habit["period"] == "day" else f" on average, {per}")
+        else:
+            base = f"between {fmt_value(habit, t, unit=False)} and {hi} {per}"
+    elif habit["kind"] == "check":
         base = "every day" if habit["period"] == "day" else f"{int(t)} time{'s' if t != 1 else ''} {per}"
         if habit["goal"] == "at_most":
             base = f"at most {int(t)} time{'s' if t != 1 else ''} {per}" if t else f"never ({per})"
@@ -564,6 +740,8 @@ def margin_words(habit: dict[str, Any], margin: float | None) -> str:
     '150 kcal under', '300 kcal over', '2 short', 'on target'."""
     if margin is None or habit.get("target") is None or habit["goal"] == "none":
         return ""
+    if habit["goal"] == "between":
+        return _range_words(habit, margin)
     if abs(margin) < 1e-9:
         return "right on target" if habit["kind"] != "time" else "right on time"
     good = margin > 0
@@ -583,3 +761,160 @@ def margin_words(habit: dict[str, Any], margin: float | None) -> str:
     if habit["goal"] == "at_most":
         return f"{amount} {'under' if good else 'over'}"
     return f"{amount} {'over' if good else 'short'}"
+
+
+# -- several at once (a dictation, a routine, an import) -------------------------------------------
+def find_routine(store: Store, query: str) -> dict[str, Any] | None:
+    """A routine named (or aliased) exactly `query`, or None."""
+    q = norm(query)
+    for r in store.routines():
+        if q in [norm(r["name"]), *(norm(a) for a in r["aliases"])]:
+            return r
+    return None
+
+
+def log_many(store: Store, items: list[dict[str, Any]], *, source: str, today: date) -> list[dict[str, Any]]:
+    """Log several items all-or-nothing. Each item: {habit, value?, date?, note?, set?, tags?};
+    `habit` may name a routine, which stands for its habits. Every item is resolved and checked
+    before anything is written; then everything is written in one transaction. Raises HabitError
+    listing every problem (nothing written)."""
+    expanded: list[dict[str, Any]] = []
+    for it in items:
+        name = str(it.get("habit") or "").strip()
+        r = find_routine(store, name) if name and not re.fullmatch(r"#?\d+", name) else None
+        if r:
+            for ri in r["items"]:
+                expanded.append({**it, "habit": f"#{ri['habit_id']}", "value": ri.get("value"), "_routine": r["name"]})
+        else:
+            expanded.append(it)
+    errors, plan = [], []
+    for it in expanded:
+        try:
+            h = find_habit(store, str(it["habit"]))
+            day = parse_day(it.get("date"), today) if not isinstance(it.get("date"), date) else it["date"]
+            mode = "set" if it.get("set") else "add"
+            v = it.get("value")
+            value = 1.0 if v is None and h["kind"] == "check" else parse_value(h, v)
+            check_value(h, value, "set" if h["kind"] == "time" else mode)
+            plan.append((h, value, day, mode, str(it.get("note") or ""), it.get("tags")))
+        except (HabitError, DateError) as e:
+            errors.append(f"{it.get('_routine') + ' > ' if it.get('_routine') else ''}{it.get('habit')}: {e}")
+    if errors:
+        raise HabitError("nothing was logged:\n  " + "\n  ".join(errors))
+    results = []
+    with store.transaction():
+        for h, value, day, mode, note, tags in plan:
+            res = log(store, h, value, day=day, note=note, mode=mode, source=source, today=today, tags=tags)
+            results.append({"habit": h, "value": value, "mode": mode, **res})
+    return results
+
+
+# -- routines ----------------------------------------------------------------------------------------
+def _clean_routine(store: Store, values: dict[str, Any], existing: dict[str, Any] | None) -> dict[str, Any]:
+    r = {**(existing or {}), **{k: v for k, v in values.items() if k in ("name", "aliases", "items")}}
+    name = re.sub(r"\s+", " ", str(r.get("name") or "")).strip()
+    if not name or len(name) > 60:
+        raise HabitError("a routine needs a name of 1 to 60 characters")
+    aliases = r.get("aliases") or []
+    if isinstance(aliases, str):
+        aliases = re.split(r"[,;]", aliases)
+    aliases = [a for a in dict.fromkeys(re.sub(r"\s+", " ", str(a)).strip()[:60] for a in aliases) if a and a.lower() != name.lower()][:12]
+    items = []
+    for it in r.get("items") or []:
+        if isinstance(it, str):  # "floss" or "water=1"
+            hname, _, val = it.partition("=")
+            it = {"habit": hname, "value": val.strip() or None}
+        h = store.habit(it["habit_id"]) if it.get("habit_id") is not None else find_habit(store, str(it.get("habit")))
+        if not h:
+            raise HabitError("a routine item names a habit that doesn't exist")
+        val = it.get("value")
+        val = None if val in (None, "") else str(val)
+        if val is None and h["kind"] not in ("check", "count"):
+            raise HabitError(f"{h['name']} needs a value in a routine (e.g. {h['name'].lower()}=10m)")
+        if val is not None:
+            check_value(h, parse_value(h, val), "add")
+        if all(x["habit_id"] != h["id"] for x in items):
+            items.append({"habit_id": h["id"], "value": val})
+    if not items:
+        raise HabitError("a routine needs at least one habit")
+    out = {"name": name, "aliases": aliases, "items": items}
+    _check_alias_clash(store, {"name": name, "aliases": aliases}, None, routine_id=(existing or {}).get("id", -1))
+    return out
+
+
+def create_routine(store: Store, values: dict[str, Any]) -> dict[str, Any]:
+    r = _clean_routine(store, values, None)
+    sort = ((store.one("SELECT MAX(sort) AS m FROM routines") or {}).get("m") or 0) + 1
+    rid = store.x("INSERT INTO routines(name, aliases, items, sort, created_at) VALUES (?,?,?,?,?)",
+                  (r["name"], json.dumps(r["aliases"]), json.dumps(r["items"]), sort, now()))
+    return next(x for x in store.routines() if x["id"] == rid)
+
+
+def update_routine(store: Store, rid: int, values: dict[str, Any]) -> dict[str, Any]:
+    existing = next((x for x in store.routines() if x["id"] == rid), None)
+    if not existing:
+        raise HabitError("no such routine")
+    r = _clean_routine(store, values, existing)
+    store.x("UPDATE routines SET name = ?, aliases = ?, items = ? WHERE id = ?",
+            (r["name"], json.dumps(r["aliases"]), json.dumps(r["items"]), rid))
+    return next(x for x in store.routines() if x["id"] == rid)
+
+
+def delete_routine(store: Store, rid: int) -> int:
+    return store.x("DELETE FROM routines WHERE id = ?", (rid,))
+
+
+# -- breaks (vacations, sick days) -------------------------------------------------------------------
+def add_break(store: Store, first: str | date, last: str | date | None = None, *, kind: str = "vacation", label: str = "",
+              habit_ids: list[int] | None = None, today: date | None = None, demo: bool = False) -> dict[str, Any]:
+    """Days off from some or all habits: they count neither for nor against (no streak lost). Can be
+    in the future (a holiday booked) or the past (you were ill last week)."""
+    today = today or date.today()
+    try:
+        a = first if isinstance(first, date) else parse_any_day(first, today)
+        b = a if last is None else (last if isinstance(last, date) else parse_any_day(last, today))
+    except DateError as e:
+        raise HabitError(str(e)) from e
+    if b < a:
+        raise HabitError("a break ends on or after the day it starts")
+    if (b - a).days > 366:
+        raise HabitError("a break can be at most a year (archive the habit instead)")
+    if kind not in BREAK_KINDS:
+        raise HabitError(f"a break is one of: {', '.join(BREAK_KINDS)}")
+    ids = sorted(set(habit_ids or []))
+    for hid in ids:
+        if not store.habit(hid):
+            raise HabitError("no such habit")
+    bid = store.x("INSERT INTO breaks(first_day, last_day, kind, label, habits, demo, created_at) VALUES (?,?,?,?,?,?,?)",
+                  (iso(a), iso(b), kind, re.sub(r"\s+", " ", label).strip()[:60], json.dumps(ids), int(demo), now()))
+    return next(x for x in store.breaks() if x["id"] == bid)
+
+
+def delete_break(store: Store, bid: int) -> int:
+    return store.x("DELETE FROM breaks WHERE id = ?", (bid,))
+
+
+def break_words(store: Store, b: dict[str, Any]) -> str:
+    """'vacation (Lisbon), 20 Dec - 27 Dec 2026, all habits'."""
+    from .dates import MONTHS
+
+    def d(s: str, year: bool) -> str:
+        x = date.fromisoformat(s)
+        return f"{x.day} {MONTHS[x.month - 1]}" + (f" {x.year}" if year else "")
+
+    span = d(b["first_day"], True) if b["first_day"] == b["last_day"] else f"{d(b['first_day'], False)} - {d(b['last_day'], True)}"
+    names = [h["name"] for hid in b["habits"] if (h := store.habit(hid))]
+    who = ", ".join(names) if names else "all habits"
+    return f"{b['kind']}{' (' + b['label'] + ')' if b['label'] else ''}, {span}, {who}"
+
+
+def _range_words(habit: dict[str, Any], margin: float) -> str:
+    """A range's margin is 0 inside it, - below the low end, + above the high end."""
+    size = abs(margin)
+    size = round(size) if size >= 10 else round(size, 1)
+    if not size:
+        return "in range"
+    if habit["kind"] == "time":
+        return f"{fmt_duration(size)} {'early' if margin < 0 else 'late'}"
+    amount = f"{fmt_number(size)} point{'s' if size != 1 else ''}" if habit["kind"] == "scale" else fmt_value(habit, size)
+    return f"{amount} {'short' if margin < 0 else 'over'}"

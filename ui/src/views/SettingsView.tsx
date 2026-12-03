@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { Shell } from "../App";
 import { useApi } from "../api";
+import type { ImportResult } from "../types";
 import { ErrorNote, PageHead } from "../ui";
 
 export function SettingsView({ shell }: { shell: Shell }) {
@@ -37,7 +38,14 @@ uv run momentum log exercise --date yesterday --note "legs"
 uv run momentum log water 6 --set             # replace today's total
 uv run momentum today                         # what's left today
 uv run momentum summary --days 30             # streaks and consistency
+uv run momentum gaps                          # days nothing was logged this week
+uv run momentum away 2026-12-20 2026-12-27 --label Lisbon   # a vacation
+uv run momentum insights                      # patterns between habits
 uv run momentum undo                          # take back the last entry`}</pre>
+        <p className="mom-muted mom-small">
+          At the end of each week (its last day and the first days of the next) Today lists the days nothing was logged, and Claude asks about them
+          the next time you log. There are no daily reminders.
+        </p>
       </section>
       <section className="mom-card">
         <h2>Weeks</h2>
@@ -50,6 +58,7 @@ uv run momentum undo                          # take back the last entry`}</pre>
         </label>
         <p className="mom-muted mom-small mom-mt">Weekly targets (“gym 3 times a week”) count from this day.</p>
       </section>
+      <ExportImport shell={shell} onError={setError} />
       <section className="mom-card">
         <h2>Demo data</h2>
         {shell.status?.demo ? (
@@ -62,5 +71,96 @@ uv run momentum undo                          # take back the last entry`}</pre>
       </section>
       <p className="mom-muted mom-small">Everything stays on this computer, in Momentum's own database.</p>
     </div>
+  );
+}
+
+function ExportImport({ shell, onError }: { shell: Shell; onError: (e: string | null) => void }) {
+  const api = useApi();
+  const [csv, setCsv] = useState<string | null>(null);
+  const [file, setFile] = useState("");
+  const [habit, setHabit] = useState("");
+  const [mode, setMode] = useState<"set" | "add">("set");
+  const [preview, setPreview] = useState<ImportResult | null>(null);
+  const [done, setDone] = useState<string | null>(null);
+
+  const download = () =>
+    api.exportCsv().then((text) => {
+      const url = URL.createObjectURL(new Blob([text], { type: "text/csv" }));
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `momentum-${shell.today}.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+    }, (e) => onError(e.message));
+  const body = (dry_run: boolean) => ({ csv: csv ?? "", habit: habit || undefined, mode, dry_run });
+  const check = () => api.importCsv(body(true)).then((r) => (setPreview(r), onError(null)), (e) => (setPreview(null), onError(e.message)));
+  const run = () =>
+    api.importCsv(body(false)).then((r) => {
+      setDone(`Imported ${r.logged} day values.`);
+      setPreview(null);
+      setCsv(null);
+      setFile("");
+      shell.changed();
+    }, (e) => onError(e.message));
+
+  return (
+    <section className="mom-card">
+      <h2>Export and import</h2>
+      <p className="mom-muted mom-small">
+        Export every entry as a CSV (date, habit, value, note, source, tags): a backup that opens anywhere. Import the same format, or a CSV from a
+        phone or watch app with a date column and a value column for one habit (steps, weight, resting heart rate).
+      </p>
+      <div className="mom-row">
+        <button onClick={download}>Export CSV</button>
+      </div>
+      <div className="mom-form-grid mom-mt">
+        <label>
+          CSV file
+          <input
+            type="file"
+            accept=".csv,text/csv"
+            value={file}
+            onChange={(e) => {
+              setFile(e.target.value);
+              setPreview(null);
+              setDone(null);
+              e.target.files?.[0]?.text().then(setCsv);
+            }}
+          />
+        </label>
+        <label>
+          All rows are for
+          <select value={habit} onChange={(e) => (setHabit(e.target.value), setPreview(null))}>
+            <option value="">(the file has a habit column)</option>
+            {shell.habits.map((c) => (
+              <option key={c.habit.id} value={c.habit.name}>
+                {c.habit.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Days already logged
+          <select value={mode} onChange={(e) => (setMode(e.target.value as "set" | "add"), setPreview(null))}>
+            <option value="set">Replace them (safe to import twice)</option>
+            <option value="add">Add to them</option>
+          </select>
+        </label>
+      </div>
+      <div className="mom-row mom-mt">
+        <button disabled={!csv} onClick={check}>
+          Check
+        </button>
+        <button className="mom-primary" disabled={!preview || !preview.items} onClick={run}>
+          Import {preview ? `${preview.items} day values` : ""}
+        </button>
+      </div>
+      {preview && (
+        <p className="mom-muted mom-small mom-mt">
+          {preview.rows} rows → {preview.items} day values, e.g. {preview.preview.slice(0, 4).map((p) => `${p.date} ${p.habit} ${p.value}`).join("; ")}
+        </p>
+      )}
+      {done && <p className="mom-small mom-mt">{done}</p>}
+    </section>
   );
 }

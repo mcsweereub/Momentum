@@ -95,7 +95,13 @@ function Row({ e, onError, onChanged }: { e: EntryRow; onError: (s: string | nul
       <td className="num">
         {edit && e.kind !== "check" ? <input className="mom-num" value={value} onChange={(x) => setValue(x.target.value)} aria-label="Value" /> : e.kind === "check" ? "done" : fmtValue(e, e.value)}
       </td>
-      <td className="mom-muted">{edit ? <input value={note} onChange={(x) => setNote(x.target.value)} maxLength={500} aria-label="Note" /> : e.note}</td>
+      <td className="mom-muted">{edit ? <input value={note} onChange={(x) => setNote(x.target.value)} maxLength={500} aria-label="Note" /> : (
+        <>
+          {e.note}
+          {e.tags?.length ? <span className="mom-small"> #{e.tags.join(" #")}</span> : null}
+          {e.auto ? <span className="mom-small"> (worked out)</span> : null}
+        </>
+      )}</td>
       <td>
         <SourceBadge source={e.source} />
       </td>

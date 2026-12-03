@@ -200,15 +200,25 @@ export function HabitForm({ initial, onSaved, onCancel, onDeleted }: { initial: 
   const [color, setColor] = useState<number | null>(initial.color ?? null);
   const [aliases, setAliases] = useState((initial.aliases ?? []).join(", "));
   const [description, setDescription] = useState(initial.description ?? "");
+  const [targetHi, setTargetHi] = useState(() => toText(initial.kind, initial.target_hi));
+  const [caveat, setCaveat] = useState(initial.caveat ?? "");
+  const [deriveBed, setDeriveBed] = useState<number | "">(initial.derive?.bed ?? "");
+  const [deriveWake, setDeriveWake] = useState<number | "">(initial.derive?.wake ?? "");
+  const { data: others } = useLoad(() => api.habits(), []);
+  const timeHabits = (others?.habits ?? []).map((c) => c.habit).filter((x) => x.kind === "time" && x.id !== initial.id);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [sureDelete, setSureDelete] = useState(false);
 
   const checkDaily = kind === "check" && period === "day" && goal === "at_least";
-  const needsTarget = goal !== "none" && !checkDaily;
-  const targetValue = !needsTarget ? (checkDaily ? 1 : null) : fromText(kind, target);
+  const avoid = kind === "check" && period === "day" && goal === "at_most";
+  const between = goal === "between" && kind !== "check";
+  const needsTarget = goal !== "none" && !checkDaily && !avoid;
+  const targetValue = avoid ? 0 : !needsTarget ? (checkDaily ? 1 : null) : fromText(kind, target);
+  const hiValue = between ? fromText(kind, targetHi) : null;
+  const hiOk = !between || (hiValue != null && Number.isFinite(hiValue) && (kind === "time" ? hiValue !== targetValue : hiValue > (targetValue ?? 0)));
   const targetOk = !needsTarget || (targetValue != null && Number.isFinite(targetValue) && targetValue >= 0);
-  const partialValue = needsTarget && partial.trim() ? fromText(kind, partial) : null;
+  const partialValue = needsTarget && !between && partial.trim() ? fromText(kind, partial) : null;
   const partialOk = !needsTarget || !partial.trim() || (partialValue != null && Number.isFinite(partialValue) && partialValue >= 0);
   const isTime = kind === "time";
 
@@ -221,6 +231,9 @@ export function HabitForm({ initial, onSaved, onCancel, onDeleted }: { initial: 
       unit: kind === "count" || kind === "amount" ? unit.trim() : "",
       goal,
       target: goal === "none" ? null : targetValue,
+      target_hi: between ? hiValue : null,
+      caveat: goal === "none" ? "" : caveat.trim(),
+      derive: kind === "duration" && deriveBed !== "" && deriveWake !== "" ? { type: "sleep", bed: deriveBed, wake: deriveWake } : null,
       partial: partialValue,
       partial_label: partialValue == null ? "" : partialLabel.trim(),
       period,
@@ -241,7 +254,7 @@ export function HabitForm({ initial, onSaved, onCancel, onDeleted }: { initial: 
       className="mom-form"
       onSubmit={(e) => {
         e.preventDefault();
-        if (name.trim() && targetOk && partialOk) save();
+        if (name.trim() && targetOk && partialOk && hiOk) save();
       }}
     >
       <div className="mom-form-grid">
@@ -281,8 +294,9 @@ export function HabitForm({ initial, onSaved, onCancel, onDeleted }: { initial: 
         <label>
           Goal
           <select value={goal} onChange={(e) => setGoal(e.target.value as Goal)}>
-            <option value="at_least">{isTime ? "Not before… (at the earliest)" : "Do at least…"}</option>
-            <option value="at_most">{isTime ? "By… (at the latest)" : "Keep to at most…"}</option>
+            <option value="at_least">{isTime ? "Not before… (at the earliest)" : kind === "check" && period === "day" ? "Do it" : "Do at least…"}</option>
+            <option value="at_most">{isTime ? "By… (at the latest)" : kind === "check" && period === "day" ? "Avoid it (log only slips)" : "Keep to at most…"}</option>
+            {kind !== "check" && <option value="between">{isTime ? "Between two times" : "Stay between…"}</option>}
             <option value="none">No target, just track it</option>
           </select>
         </label>
@@ -295,6 +309,15 @@ export function HabitForm({ initial, onSaved, onCancel, onDeleted }: { initial: 
             </span>
           </label>
         )}
+        {between && (
+          <label>
+            {isTime ? "And" : "Up to"}
+            <span className="mom-inline">
+              <input type={isTime ? "time" : "text"} value={targetHi} onChange={(e) => setTargetHi(e.target.value)} className="mom-num" placeholder={kind === "duration" ? "9h" : "10"} aria-invalid={!hiOk} />
+              <span className="mom-muted">{kind === "duration" || isTime ? "" : unit}</span>
+            </span>
+          </label>
+        )}
         <label>
           {goal === "none" ? "Check in" : "Per"}
           <select value={period} onChange={(e) => setPeriod(e.target.value as Period)}>
@@ -304,7 +327,13 @@ export function HabitForm({ initial, onSaved, onCancel, onDeleted }: { initial: 
           </select>
         </label>
       </div>
-      {needsTarget && kind !== "check" && (
+      {goal !== "none" && (
+        <label className="mom-block">
+          Caveat (optional): what doesn't count against it
+          <input value={caveat} onChange={(e) => setCaveat(e.target.value)} maxLength={200} placeholder={avoid ? "up to 10 minutes to message a friend is fine" : "e.g. a rest day after a long run is fine"} />
+        </label>
+      )}
+      {needsTarget && kind !== "check" && !between && (
         <div className="mom-form-grid">
           <label>
             Partly met {isTime ? (goal === "at_most" ? "by" : "from") : goal === "at_most" ? "up to" : "from"} (optional)
@@ -342,6 +371,10 @@ export function HabitForm({ initial, onSaved, onCancel, onDeleted }: { initial: 
           ? `Tracking only: a ${period} counts as consistent when you log something.`
           : checkDaily
             ? "Done every day it's due."
+            : avoid
+              ? "Log a slip when it happens; a day with nothing logged counts as clean."
+              : between
+                ? `Goal: between ${target || "…"} and ${targetHi || "…"}${kind === "duration" || isTime ? "" : ` ${unit}`} ${isTime ? "every day it's due" : per}; too little and too much both miss.`
             : isTime
               ? `Goal: ${goal === "at_most" ? "by" : "not before"} ${target || "…"} every day it's due${partialValue != null ? `; ${partial} counts as partly met` : ""}.`
               : `Goal: ${goal === "at_least" ? "at least" : "at most"} ${target || "…"}${kind === "duration" || kind === "check" ? "" : ` ${unit}`} ${kind === "check" ? "times " : ""}${per}${partialValue != null ? `; ${partial}${kind === "duration" || kind === "check" ? "" : ` ${unit}`} counts as partly met` : ""}.`}
@@ -359,6 +392,29 @@ export function HabitForm({ initial, onSaved, onCancel, onDeleted }: { initial: 
                   </option>
                 ))}
               </select>
+            </label>
+          )}
+          {kind === "duration" && (
+            <label className="mom-span-2">
+              Work it out from a bedtime and a wake-up (sleep)
+              <span className="mom-inline">
+                <select value={deriveBed} onChange={(e) => setDeriveBed(e.target.value ? Number(e.target.value) : "")} aria-label="Bedtime habit">
+                  <option value="">Bedtime habit…</option>
+                  {timeHabits.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.name}
+                    </option>
+                  ))}
+                </select>
+                <select value={deriveWake} onChange={(e) => setDeriveWake(e.target.value ? Number(e.target.value) : "")} aria-label="Wake-up habit">
+                  <option value="">Wake-up habit…</option>
+                  {timeHabits.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.name}
+                    </option>
+                  ))}
+                </select>
+              </span>
             </label>
           )}
           <label className="mom-span-2">
@@ -379,7 +435,7 @@ export function HabitForm({ initial, onSaved, onCancel, onDeleted }: { initial: 
       </details>
       <ErrorNote error={error} />
       <div className="mom-row">
-        <button type="submit" className="mom-primary" disabled={busy || !name.trim() || !targetOk || !partialOk}>
+        <button type="submit" className="mom-primary" disabled={busy || !name.trim() || !targetOk || !partialOk || !hiOk}>
           {editing ? "Save" : "Create habit"}
         </button>
         <button type="button" className="mom-quiet" onClick={onCancel}>

@@ -26,10 +26,13 @@ CREATE TABLE IF NOT EXISTS habits (
   kind TEXT NOT NULL,                       -- check | count | amount | duration | scale | time
   unit TEXT NOT NULL DEFAULT '',            -- glasses, km, pages... (duration: minutes; check/scale: '')
   aggregate TEXT NOT NULL DEFAULT 'sum',    -- how a day's entries combine: sum | avg | last | max
-  goal TEXT NOT NULL DEFAULT 'at_least',    -- at_least | at_most | none (just track it)
-  target REAL,                              -- per period; NULL when goal = none (time: minutes after midnight)
+  goal TEXT NOT NULL DEFAULT 'at_least',    -- at_least | at_most | between | none (just track it)
+  target REAL,                              -- per period; NULL when goal = none (time: minutes after midnight); between: the low end
+  target_hi REAL,                           -- between: the high end
   partial REAL,                             -- a looser threshold: reaching it is "partly met"; NULL = none
   partial_label TEXT NOT NULL DEFAULT '',   -- what partly met means here ("under maintenance")
+  caveat TEXT NOT NULL DEFAULT '',          -- exceptions to the goal, in words ("10 min to message a friend is fine")
+  derive TEXT NOT NULL DEFAULT '',          -- JSON: worked out from other habits, e.g. {"type": "sleep", "bed": 7, "wake": 8}
   period TEXT NOT NULL DEFAULT 'day',       -- day | week | month
   days INTEGER NOT NULL DEFAULT 127,        -- daily habits: weekdays it's due, bit 0 = Monday
   scale_max INTEGER NOT NULL DEFAULT 10,    -- scale habits: ratings run 1..scale_max
@@ -49,11 +52,31 @@ CREATE TABLE IF NOT EXISTS entries (
   date TEXT NOT NULL,                       -- local date, YYYY-MM-DD
   value REAL NOT NULL,
   note TEXT NOT NULL DEFAULT '',
-  source TEXT NOT NULL DEFAULT 'app',       -- app | claude | cli | demo
+  source TEXT NOT NULL DEFAULT 'app',       -- app | claude | cli | import | demo
+  tags TEXT NOT NULL DEFAULT '[]',          -- JSON list of short words ("travel", "ill"): context for insights
+  auto INTEGER NOT NULL DEFAULT 0,          -- 1 = worked out from other habits (sleep from bedtime + wake-up)
   created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS entries_habit_date ON entries(habit_id, date);
 CREATE INDEX IF NOT EXISTS entries_date ON entries(date);
+CREATE TABLE IF NOT EXISTS breaks (            -- vacations, sick days: days that count neither way
+  id INTEGER PRIMARY KEY,
+  first_day TEXT NOT NULL,                  -- YYYY-MM-DD
+  last_day TEXT NOT NULL,                   -- inclusive
+  kind TEXT NOT NULL DEFAULT 'vacation',    -- vacation | sick | other
+  label TEXT NOT NULL DEFAULT '',
+  habits TEXT NOT NULL DEFAULT '[]',        -- JSON habit ids it applies to; [] = every habit
+  demo INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS routines (          -- several habits logged in one go ("evening routine")
+  id INTEGER PRIMARY KEY,
+  name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  aliases TEXT NOT NULL DEFAULT '[]',
+  items TEXT NOT NULL DEFAULT '[]',         -- JSON [{"habit_id": 3, "value": "1"}], value optional
+  sort INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS settings (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
@@ -69,7 +92,7 @@ INSERT OR IGNORE INTO meta(k, v) VALUES ('revision', 0);
 TRIGGERS = "".join(
     f"CREATE TRIGGER IF NOT EXISTS rev_{t}_{op[0].lower()} AFTER {op} ON {t} "
     "BEGIN UPDATE meta SET v = v + 1 WHERE k = 'revision'; END;\n"
-    for t in ("habits", "entries", "settings")
+    for t in ("habits", "entries", "settings", "breaks", "routines")
     for op in ("INSERT", "UPDATE", "DELETE")
 )
 
@@ -77,10 +100,16 @@ TRIGGERS = "".join(
 MIGRATIONS = [
     ("habits", "partial", "REAL"),
     ("habits", "partial_label", "TEXT NOT NULL DEFAULT ''"),
+    ("habits", "target_hi", "REAL"),
+    ("habits", "caveat", "TEXT NOT NULL DEFAULT ''"),
+    ("habits", "derive", "TEXT NOT NULL DEFAULT ''"),
+    ("entries", "tags", "TEXT NOT NULL DEFAULT '[]'"),
+    ("entries", "auto", "INTEGER NOT NULL DEFAULT 0"),
 ]
 
 SETTINGS_DEFAULTS: dict[str, Any] = {
     "week_start": "mon",  # mon | sun
+    "review_dismissed": "",  # the week (its first day) whose end-of-week review was put away
 }
 
 
@@ -190,16 +219,55 @@ class Store:
             args.append(date_to)
         return self.q(sql + " ORDER BY date, id", args)
 
+    def breaks(self, habit_id: int | None = None) -> list[dict[str, Any]]:
+        """All breaks, or those that apply to one habit (every-habit breaks included)."""
+        rows = [decode_break(b) for b in self.q("SELECT * FROM breaks ORDER BY first_day, id")]
+        return rows if habit_id is None else [b for b in rows if not b["habits"] or habit_id in b["habits"]]
+
+    def routines(self) -> list[dict[str, Any]]:
+        out = []
+        for r in self.q("SELECT * FROM routines ORDER BY sort, id"):
+            r["aliases"] = _json_list(r["aliases"])
+            r["items"] = [i for i in _json_list(r["items"]) if isinstance(i, dict) and isinstance(i.get("habit_id"), int)]
+            out.append(r)
+        return out
+
     def has_demo(self) -> bool:
         return bool(self.one("SELECT 1 AS x FROM habits WHERE demo = 1 LIMIT 1"))
 
 
+def _json_list(text: str | None) -> list[Any]:
+    try:
+        v = json.loads(text or "[]")
+    except ValueError:
+        return []
+    return v if isinstance(v, list) else []
+
+
+def decode_break(b: dict[str, Any]) -> dict[str, Any]:
+    b = dict(b)
+    b["habits"] = [i for i in _json_list(b["habits"]) if isinstance(i, int)]
+    b["demo"] = bool(b["demo"])
+    return b
+
+
+def decode_entry(e: dict[str, Any]) -> dict[str, Any]:
+    e = dict(e)
+    if "tags" in e:
+        e["tags"] = [t for t in _json_list(e["tags"]) if isinstance(t, str)]
+    if "auto" in e:
+        e["auto"] = bool(e["auto"])
+    return e
+
+
 def decode(h: dict[str, Any]) -> dict[str, Any]:
     h = dict(h)
+    h["aliases"] = [a for a in _json_list(h.get("aliases")) if isinstance(a, str)]
     try:
-        h["aliases"] = [a for a in json.loads(h.get("aliases") or "[]") if isinstance(a, str)]
+        d = json.loads(h.get("derive") or "null")
     except ValueError:
-        h["aliases"] = []
+        d = None
+    h["derive"] = d if isinstance(d, dict) else None
     h["archived"] = bool(h["archived"])
     h["demo"] = bool(h["demo"])
     return h
