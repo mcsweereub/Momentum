@@ -62,10 +62,55 @@ export function TodayView({ shell }: { shell: Shell }) {
           </div>
         </section>
       ))}
+      {isToday && <PreviousDays shell={shell} onError={setErr} />}
       <p className="mom-muted mom-small mom-mt">
         Tip: you can also tell Claude Code what you did ("log 3 glasses of water, a 5k run and mood 7"). See Settings &amp; Claude.
       </p>
     </div>
+  );
+}
+
+const PAST_DAYS = 14;
+
+/** Fix up earlier days without leaving Today: pick one of the last two weeks from the dropdown and
+ *  its habits appear below, with the same controls as today's. */
+function PreviousDays({ shell, onError }: { shell: Shell; onError: (e: string | null) => void }) {
+  const api = useApi();
+  const [open, setOpen] = useState(false);
+  const [day, setDay] = useState(() => addDays(shell.today, -1));
+  const { data } = useLoad(() => (open ? api.today(day) : Promise.resolve(null)), [open, day, shell.version]);
+  const days = Array.from({ length: PAST_DAYS }, (_, i) => addDays(shell.today, -(i + 1)));
+  const cards = (data?.habits ?? []).filter((c) => c.due || c.entries.length);
+  return (
+    <details className="mom-card mom-previous mom-mt" open={open} onToggle={(e) => setOpen((e.target as HTMLDetailsElement).open)}>
+      <summary>
+        <strong>Edit previous days</strong> <span className="mom-muted mom-small">change or fill in anything from the last two weeks</span>
+      </summary>
+      <div className="mom-row mom-mt">
+        <label className="mom-inline">
+          Day
+          <select value={day} onChange={(e) => setDay(e.target.value)}>
+            {days.map((d) => (
+              <option key={d} value={d}>
+                {dayWords(d, shell.today)}
+              </option>
+            ))}
+          </select>
+        </label>
+        {data && (
+          <span className="mom-muted mom-small">
+            {data.due ? `${data.done} of ${plural(data.due, "daily target")} met${data.partial ? `, ${data.partial} partly` : ""}` : "nothing due that day"}
+          </span>
+        )}
+      </div>
+      {data && (
+        <div className="mom-habit-list mom-mt">
+          {cards.map((c) => (
+            <HabitRow key={`${day}:${c.habit.id}`} card={c} day={day} shell={shell} onError={onError} />
+          ))}
+        </div>
+      )}
+    </details>
   );
 }
 
@@ -175,7 +220,7 @@ function HabitRow({ card, day, shell, onError }: { card: Card; day: string; shel
             {met && "✓ "}
             {partly && "~ "}
             {over && "✗ "}
-            {card.progress_words}
+            {day === shell.today ? card.progress_words : card.progress_words.replace(/ today$/, " that day")}
           </span>
           {card.how_well && (h.kind === "time" || h.partial != null) && (
             <span className="mom-muted mom-small">

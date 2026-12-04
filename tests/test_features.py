@@ -234,3 +234,19 @@ def test_cli_new_commands(tmp_path, capsys):
     out_file = tmp_path / "e.csv"
     assert run("export", "--out", str(out_file)) == 0 and "date,habit,value" in out_file.read_text(encoding="utf-8")
     assert run("import", str(out_file), "--dry-run") == 0 and "Would import" in capsys.readouterr().out
+
+
+def test_cli_habits_table(tmp_path, capsys):
+    db = str(tmp_path / "t.sqlite3")
+    run = lambda *a: cli.main(["--db", db, *a])  # noqa: E731
+    run("add-habit", "Water", "--template", "water")
+    run("add-habit", "Wake up", "--kind", "time", "--no-target")
+    run("add-habit", "No social media", "--avoid", "--caveat", "messaging is fine")
+    run("log", "water=3")
+    capsys.readouterr()
+    assert run("habits", "--table") == 0
+    out = capsys.readouterr().out
+    lines = out.splitlines()
+    assert lines[0] == "| Habit | Say | Target | Today | This week | Streak | 30 days |"
+    assert any(line.startswith("| Water (also:") and "| water=2 |" in line and "| 3 glasses |" in line for line in lines)
+    assert '"wake up=07:00"' in out and '"no social media" (a slip)' in out and "caveat: messaging is fine" in out

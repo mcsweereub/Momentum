@@ -201,6 +201,9 @@ def cmd_habits(args: argparse.Namespace) -> int:
     if not cards:
         _out(args, [], "No habits yet. Create one with `momentum add-habit` (see `momentum templates`).")
         return 0
+    if args.table:
+        _out(args, [_card_json(c) for c in cards], habits_table(store, cards, today) + _review_footer(store, today))
+        return 0
     text = "\n".join(_habit_line(c) for c in cards)
     routines = store.routines()
     if routines:
@@ -211,6 +214,73 @@ def cmd_habits(args: argparse.Namespace) -> int:
     text += _review_footer(store, today)
     _out(args, [_card_json(c) for c in cards], text)
     return 0
+
+
+def say_example(h: dict[str, Any]) -> str:
+    """How to say (and log) it: water=2, exercise, bedtime=23:30, "no social media" (a slip)."""
+    def q(item: str) -> str:
+        return f'"{item}"' if " " in item else item
+
+    key = h["name"].lower()
+    if H.is_avoid(h):
+        return f"{q(key)} (a slip)"
+    if h.get("derive"):
+        return f"from bedtime + wake-up (or {q(key + '=7h30')})"
+    if h["kind"] == "time":
+        t = h.get("target")
+        example = "=" + (H.fmt_clock(t) if t is not None else ("07:00" if "wake" in key or "up" in key.split() else "22:00"))
+    else:
+        example = {"check": "", "count": "=2", "duration": "=20m", "amount": "=5"}.get(h["kind"], "=7")
+    out = q(key + example)
+    return out + (f" (1-{h['scale_max']})" if h["kind"] == "scale" else "")
+
+
+def _week_words(store: Store, h: dict[str, Any], ev: analytics.Evaluation, today: date) -> str:
+    """This week so far: '3/4 met' for daily habits; the period's progress otherwise."""
+    if h["period"] == "day":
+        ws = D.period_start(today, "week", store.week_start()).isoformat()
+        ps = [p for p in ev.periods if p["start"] >= ws and p["state"] not in ("rest", "away", "before")]
+        met = sum(1 for p in ps if p["state"] == "met")
+        if h["goal"] == "none" or h["target"] is None:
+            return f"{met}/{len(ps)} logged"
+        part = sum(1 for p in ps if p["state"] == "partial")
+        return f"{met}/{len(ps)} met" + (f" (+{part} partly)" if part else "")
+    return analytics.progress_words(h, ev.current()).replace(" this week", "").replace(" this month", " (month)")
+
+
+def habits_table(store: Store, cards: list[dict[str, Any]], today: date) -> str:
+    """A markdown table to show the user before dictating: what to say, target, today, this week,
+    streak and 30-day consistency."""
+    def cell(x: Any) -> str:
+        return " ".join(str(x).replace("|", "/").split())
+
+    rows = ["| Habit | Say | Target | Today | This week | Streak | 30 days |", "|---|---|---|---|---|---|---|"]
+    for c in cards:
+        h = c["habit"]
+        ev = analytics.evaluate(store, h, today=today)
+        if H.is_avoid(h):
+            now = "slipped" if c["day_value"] else "clean so far"
+            streak = f"clean {c['since_slip']}d"
+        else:
+            now = H.fmt_value(h, c["day_value"]) if c["day_value"] is not None else "-"
+            streak = f"{c['streak']} {D.period_noun(h['period'], c['streak'])}" if c["streak"] else "-"
+        if c.get("away"):
+            now = f"away ({c['away']})"
+        aliases = f" (also: {', '.join(h['aliases'][:4])})" if h["aliases"] else ""
+        target = c["target_words"] + (f"; caveat: {h['caveat']}" if h.get("caveat") else "")
+        cons = f"{c['consistency_30d']:.0f}%" if c["consistency_30d"] is not None else "-"
+        cells = (h["name"] + aliases, say_example(h), target, now, _week_words(store, h, ev, today), streak, cons)
+        rows.append("| " + " | ".join(cell(x) for x in cells) + " |")
+    out = "\n".join(rows)
+    routines = store.routines()
+    if routines:
+        names = {h["id"]: h["name"] for h in store.habits(include_archived=True)}
+        out += "\n\nRoutines (say the name): " + "; ".join(
+            f"{r['name']} = " + ", ".join(names.get(i["habit_id"], "?") + (f" {i['value']}" if i.get("value") else "") for i in r["items"])
+            for r in routines)
+    out += ('\n\nSay several at once, e.g. "3 water, gym, bed at 23:40 last night". '
+            'Today by default; "yesterday", a weekday or a date also work.')
+    return out
 
 
 def _review_footer(store: Store, today: date) -> str:
@@ -568,6 +638,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("habits", parents=[common], help="list habits")
     p.add_argument("--all", action="store_true", help="include archived habits")
+    p.add_argument("--table", action="store_true", help="a table to show the user: what to say, target, today, week, streak")
     p.set_defaults(fn=cmd_habits)
 
     p = sub.add_parser("log", parents=[common], help="log one or more habits: water=3 run=5.2 meditation=10m")

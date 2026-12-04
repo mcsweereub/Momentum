@@ -427,3 +427,4 @@
 .mom .mom-routines { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 14px; }
 .mom .mom-caveat { font-style: italic; }
 .mom .mom-block { display: grid; gap: 4px; margin: 10px 0; }
+.mom .mom-previous > summary { cursor: pointer; list-style: revert; }

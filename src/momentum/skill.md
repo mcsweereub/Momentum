@@ -1,6 +1,6 @@
 ---
 name: momentum
-description: Log habits in the user's Momentum habit tracker, and answer questions about their habits, breaks (vacations, sick days) and routines. Use whenever the user dictates or types something they did, drank, ate, slept, felt or measured that could be a tracked habit ("log 3 glasses of water and a 5k run", "meditated for 10 minutes", "slept 7 and a half hours", "mood 7", "two coffees today", "went to the gym yesterday", "habit update: ..."), asks to start or stop tracking something, corrects or undoes a log, or asks how their habits, streaks or consistency are going.
+description: Log habits in the user's Momentum habit tracker, and answer questions about their habits, breaks (vacations, sick days) and routines. Use whenever the user dictates or types something they did, drank, ate, slept, felt or measured that could be a tracked habit ("log 3 glasses of water and a 5k run", "meditated for 10 minutes", "slept 7 and a half hours", "mood 7", "two coffees today", "went to the gym yesterday", "habit update: ..."), asks to see their habits or what they can log ("show my habits", "habit list"), asks to start or stop tracking something, corrects or undoes a log, or asks how their habits, streaks or consistency are going.
 allowed-tools: Bash({{CMD}}:*), PowerShell({{CMD}}:*)
 ---
 
@@ -76,6 +76,14 @@ fine). Those days count neither for nor against: streaks survive. `M breaks` lis
 
 **Mistakes**: `M undo` removes the last entry you logged. `M entries --days 3` lists recent entries
 with ids, and `M delete 123 124` removes specific ones.
+
+## Showing the habit list
+
+When the user asks to see their habits ("show my habits", "what am I tracking?", "what can I log?",
+"habit list", "show me my tracker"), or says they're about to dictate ("ready to log", "habit update",
+"let me tell you my day") without saying anything loggable yet: run `M habits --table` and show its
+table **as it is** (it's markdown: what to say for each habit, target, today, this week, streak and
+30-day consistency). Don't rewrite or shorten it; add at most one line inviting them to dictate.
 
 ## Questions about progress
 
