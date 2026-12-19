@@ -1,4 +1,5 @@
 // The hub contract: a hub imports { MomentumModule, manifest } and renders the component.
+import "@fontsource-variable/inter";
 import "./styles.css";
 import { useMemo, type CSSProperties } from "react";
 import { App } from "./App";

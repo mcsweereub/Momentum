@@ -4,35 +4,29 @@
    Chart colours mean the same everywhere: one palette slot per group (charts/colors.ts). */
 
 .mom {
-  --mom-d-bg: #f5f6f4;
-  --mom-d-surface: #ffffff;
-  --mom-d-fg: #1b1e22;
-  --mom-d-muted: #626873;
-  --mom-d-line: #e4e6e2;
-  --mom-d-line-strong: #c4c8c2;
-  --mom-d-accent: #2563c9;
-  --mom-d-positive: #17804f;
-  --mom-d-warning: #a8640b;
-  --mom-d-danger: #c8312f;
-  --mom-d-on-accent: #fff;
-  --mom-d-neutral: #a2a7ad;
-  --mom-d-muted-mark: #a9aeb5;
+  /* fallbacks = the hub's built-in "Informant Light" package (dark below = "Informant Dark") */
+  --mom-d-bg: #f6f7f9; --mom-d-surface: #ffffff; --mom-d-fg: #14171c; --mom-d-muted: #5f6672; --mom-d-line: #e3e6ea;
+  --mom-d-accent: #3b5bdb; --mom-d-positive: #2b9a66; --mom-d-warning: #b7740b; --mom-d-danger: #d93036;
   --mom-d-p0: #257de0; --mom-d-p1: #f47230; --mom-d-p2: #00b894; --mom-d-p3: #f2a600;
   --mom-d-p4: #ee7fac; --mom-d-p5: #008a17; --mom-d-p6: #6a4ce2; --mom-d-p7: #ec4647;
+  --mom-shadow-k: #101828;
 
   --mom-bg: var(--hub-bg, var(--mom-d-bg));
   --mom-surface: var(--hub-surface, var(--mom-d-surface));
   --mom-fg: var(--hub-fg, var(--mom-d-fg));
   --mom-muted: var(--hub-muted, var(--mom-d-muted));
   --mom-line: var(--hub-line, var(--mom-d-line));
-  --mom-line-strong: var(--mom-d-line-strong);
   --mom-accent: var(--hub-accent, var(--mom-d-accent));
   --mom-positive: var(--hub-positive, var(--mom-d-positive));
   --mom-warning: var(--hub-warning, var(--mom-d-warning));
   --mom-danger: var(--hub-danger, var(--mom-d-danger));
-  --mom-on-accent: var(--mom-d-on-accent);
-  --mom-neutral: var(--mom-d-neutral);
-  --mom-muted-mark: var(--mom-d-muted-mark);
+  /* derived the same way as the hub's own tokens, so they follow any theme package */
+  --mom-subtle: color-mix(in srgb, var(--mom-fg) 4%, var(--mom-surface));
+  --mom-line-strong: color-mix(in srgb, var(--mom-fg) 18%, var(--mom-line));
+  --mom-accent-soft: color-mix(in srgb, var(--mom-accent) 12%, var(--mom-surface));
+  --mom-on-accent: #fff;
+  --mom-neutral: color-mix(in srgb, var(--mom-muted) 70%, var(--mom-surface));
+  --mom-muted-mark: color-mix(in srgb, var(--mom-muted) 75%, var(--mom-surface));
   --mom-fg-soft: color-mix(in srgb, var(--mom-fg) 60%, var(--mom-surface));
   --mom-p0: var(--hub-p0, var(--mom-d-p0)); --mom-p1: var(--hub-p1, var(--mom-d-p1));
   --mom-p2: var(--hub-p2, var(--mom-d-p2)); --mom-p3: var(--hub-p3, var(--mom-d-p3));
@@ -41,12 +35,19 @@
   --mom-seq: var(--mom-p0);
   --mom-empty-cell: color-mix(in srgb, var(--mom-line) 70%, var(--mom-surface));
   --mom-radius: var(--hub-radius, 12px);
-  --mom-radius-sm: calc(var(--mom-radius) * 2 / 3);
+  --mom-radius-sm: 8px;
   --mom-space: var(--hub-space, 1);
-  --mom-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
-  --mom-shadow-lg: 0 6px 24px rgba(0, 0, 0, 0.12);
+  --mom-shadow: 0 1px 2px color-mix(in srgb, var(--mom-shadow-k) 6%, transparent), 0 2px 8px -2px color-mix(in srgb, var(--mom-shadow-k) 6%, transparent);
+  --mom-shadow-lg: 0 16px 40px -10px color-mix(in srgb, var(--mom-shadow-k) 25%, transparent);
+  --mom-font-ui: var(--hub-font-ui, "Inter Variable", "Segoe UI", system-ui, sans-serif);
+  --mom-font-heading: var(--hub-font-heading, var(--mom-font-ui));
 
-  font: 14px/1.5 var(--hub-font-ui, "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif);
+  font-family: var(--mom-font-ui);
+  font-feature-settings: "cv11", "ss01", "ss03";
+  font-size: 14.5px;
+  line-height: 1.55;
+  letter-spacing: -0.006em;
+  -webkit-font-smoothing: antialiased;
   color: var(--mom-fg);
   background: var(--mom-bg);
   height: 100%;
@@ -54,60 +55,72 @@
 }
 @media (prefers-color-scheme: dark) {
   .mom:not([data-theme="light"]) {
-    --mom-d-bg: #121417; --mom-d-surface: #1b1e23; --mom-d-fg: #e7e8eb; --mom-d-muted: #9ba1aa; --mom-d-line: #2b2f36;
-    --mom-d-line-strong: #454a52; --mom-d-accent: #7d9bff; --mom-d-positive: #4cc38a; --mom-d-warning: #e0a040; --mom-d-danger: #ff6b6b;
-    --mom-d-on-accent: #0d1117; --mom-d-neutral: #6b7179; --mom-d-muted-mark: #626870;
+    --mom-d-bg: #111316; --mom-d-surface: #191b1f; --mom-d-fg: #eceef1; --mom-d-muted: #9ba1aa; --mom-d-line: #2a2e34;
+    --mom-d-accent: #7c97ff; --mom-d-positive: #3dbb7a; --mom-d-warning: #e0a43a; --mom-d-danger: #f0625f;
     --mom-d-p0: #338ced; --mom-d-p1: #e76624; --mom-d-p2: #00a888; --mom-d-p3: #d28e05;
     --mom-d-p4: #e24d8b; --mom-d-p5: #0aac23; --mom-d-p6: #9887ef; --mom-d-p7: #eb6263;
-    --mom-shadow-lg: 0 6px 24px rgba(0, 0, 0, 0.5);
+    --mom-shadow-k: #000;
     color-scheme: dark;
   }
 }
 .mom[data-theme="dark"] {
-  --mom-d-bg: #121417; --mom-d-surface: #1b1e23; --mom-d-fg: #e7e8eb; --mom-d-muted: #9ba1aa; --mom-d-line: #2b2f36;
-  --mom-d-line-strong: #454a52; --mom-d-accent: #7d9bff; --mom-d-positive: #4cc38a; --mom-d-warning: #e0a040; --mom-d-danger: #ff6b6b;
-  --mom-d-on-accent: #0d1117; --mom-d-neutral: #6b7179; --mom-d-muted-mark: #626870;
+  --mom-d-bg: #111316; --mom-d-surface: #191b1f; --mom-d-fg: #eceef1; --mom-d-muted: #9ba1aa; --mom-d-line: #2a2e34;
+  --mom-d-accent: #7c97ff; --mom-d-positive: #3dbb7a; --mom-d-warning: #e0a43a; --mom-d-danger: #f0625f;
   --mom-d-p0: #338ced; --mom-d-p1: #e76624; --mom-d-p2: #00a888; --mom-d-p3: #d28e05;
   --mom-d-p4: #e24d8b; --mom-d-p5: #0aac23; --mom-d-p6: #9887ef; --mom-d-p7: #eb6263;
-  --mom-shadow-lg: 0 6px 24px rgba(0, 0, 0, 0.5);
+  --mom-shadow-k: #000;
   color-scheme: dark;
 }
 
+/* thin scrollbars in the theme's colours, as in the hub */
+.mom, .mom * { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--mom-muted) 45%, transparent) transparent; }
+.mom ::-webkit-scrollbar { width: 10px; height: 8px; }
+.mom ::-webkit-scrollbar-track, .mom ::-webkit-scrollbar-corner { background: transparent; }
+.mom ::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--mom-muted) 35%, transparent); border-radius: 99px; border: 2px solid transparent; background-clip: padding-box; }
+.mom ::-webkit-scrollbar-thumb:hover { background: color-mix(in srgb, var(--mom-muted) 60%, transparent); background-clip: padding-box; }
+
 /* ---- base ---------------------------------------------------------------------------------- */
 .mom *, .mom *::before, .mom *::after { box-sizing: border-box; }
-.mom h1, .mom h2, .mom h3, .mom h4 { margin: 0 0 .35em; line-height: 1.25; font-family: var(--hub-font-heading, inherit); }
-.mom h1 { font-size: 1.55rem; letter-spacing: -0.01em; }
-.mom h2 { font-size: 1.1rem; }
-.mom h3 { font-size: 1rem; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.mom h4 { font-size: .95rem; margin-top: .8em; }
+.mom h1, .mom h2, .mom h3, .mom h4 { margin: 0 0 .35em; line-height: 1.25; font-weight: 600; letter-spacing: -0.015em; font-family: var(--mom-font-heading); }
+.mom h1 { font-size: 22px; }
+.mom h2 { font-size: 15px; }
+.mom h3 { font-size: 15px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.mom h4 { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--mom-muted); margin: 14px 0 6px; }
 .mom p { margin: 0 0 .6em; }
-.mom a { color: var(--mom-accent); }
+.mom a { color: var(--mom-accent); text-decoration: none; }
+.mom a:hover { text-decoration: underline; }
 .mom code { font: .85em ui-monospace, Consolas, monospace; background: var(--mom-line); padding: 1px 5px; border-radius: 4px; }
 .mom button, .mom .mom-btn {
   font: inherit; color: inherit; background: var(--mom-surface); border: 1px solid var(--mom-line);
-  border-radius: var(--mom-radius-sm); padding: .35em .85em; cursor: pointer; text-decoration: none;
-  display: inline-flex; align-items: center; gap: 6px; line-height: 1.4;
+  border-radius: var(--mom-radius-sm); padding: 7px 12px; cursor: pointer; text-decoration: none; font-weight: 500;
+  display: inline-flex; align-items: center; gap: 6px; line-height: 1.2; transition: background .12s, border-color .12s, color .12s;
 }
-.mom button:hover:not(:disabled), .mom .mom-btn:hover { border-color: var(--mom-accent); }
-.mom button:disabled { opacity: .5; cursor: default; }
+.mom button:hover:not(:disabled), .mom .mom-btn:hover { background: var(--mom-subtle); border-color: var(--mom-line-strong); }
+.mom button:disabled { opacity: .45; cursor: default; }
 .mom :is(button, a, input, select, textarea, summary, svg):focus-visible { outline: 2px solid var(--mom-accent); outline-offset: 2px; }
-.mom .mom-primary { background: var(--mom-accent); border-color: var(--mom-accent); color: var(--mom-on-accent); font-weight: 600; }
+.mom .mom-primary { background: var(--mom-accent); border-color: var(--mom-accent); color: var(--mom-on-accent); padding: 8px 16px; }
+.mom .mom-primary:hover:not(:disabled) { background: color-mix(in srgb, var(--mom-accent) 88%, #000); border-color: transparent; }
 .mom .mom-quiet { border-color: transparent; background: transparent; color: var(--mom-muted); }
-.mom .mom-quiet:hover:not(:disabled) { color: var(--mom-fg); border-color: var(--mom-line); }
+.mom .mom-quiet:hover:not(:disabled) { color: var(--mom-fg); background: var(--mom-subtle); border-color: transparent; }
 .mom .mom-link, .mom .mom-link-plain { border: none; background: none; color: var(--mom-accent); padding: 0; }
+.mom .mom-link:hover:not(:disabled), .mom .mom-link-plain:hover:not(:disabled) { background: none; text-decoration: underline; }
 .mom .mom-link-plain { color: inherit; text-align: left; }
 .mom .mom-link:disabled { color: var(--mom-fg); opacity: 1; }
-.mom .mom-small { font-size: .82rem; }
-.mom button.mom-small { padding: .15em .55em; }
+.mom .mom-small { font-size: 12.5px; }
+.mom button.mom-small { padding: 4px 9px; }
 .mom input, .mom select, .mom textarea {
   font: inherit; color: inherit; background: var(--mom-surface); border: 1px solid var(--mom-line);
-  border-radius: var(--mom-radius-sm); padding: .32em .55em; min-width: 0;
+  border-radius: var(--mom-radius-sm); padding: 6px 10px; min-width: 0; min-height: 34px; transition: border-color .12s, box-shadow .12s;
 }
+.mom input::placeholder, .mom textarea::placeholder { color: var(--mom-muted); }
+.mom :is(input, select, textarea):focus { outline: none; border-color: var(--mom-accent); box-shadow: 0 0 0 3px var(--mom-accent-soft); }
+.mom input[type="checkbox"], .mom input[type="radio"] { min-height: 0; accent-color: var(--mom-accent); width: 16px; height: 16px; }
+.mom input[type="color"] { min-height: 0; }
 .mom textarea { width: 100%; resize: vertical; margin-top: 8px; }
 .mom .mom-num { width: 7em; text-align: right; font-variant-numeric: tabular-nums; }
-.mom label { display: flex; flex-direction: column; gap: 4px; font-size: .88rem; color: var(--mom-muted); }
-.mom label > input, .mom label > select { color: var(--mom-fg); font-size: .95rem; }
-.mom label.mom-check { flex-direction: row; align-items: center; gap: 6px; color: var(--mom-fg); }
+.mom label { display: flex; flex-direction: column; gap: 6px; font-size: 12px; font-weight: 500; color: var(--mom-muted); }
+.mom label > input, .mom label > select, .mom label > textarea { color: var(--mom-fg); font-size: 14px; font-weight: 400; }
+.mom label.mom-check { flex-direction: row; align-items: center; gap: 8px; color: var(--mom-fg); font-size: 14px; font-weight: 400; }
 .mom label.mom-inline, .mom .mom-inline { flex-direction: row; align-items: center; gap: 6px; }
 .mom .mom-muted { color: var(--mom-muted); }
 .mom .num { font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
@@ -128,29 +141,31 @@
 .mom .mom-inline-h { display: inline; }
 
 /* ---- shell --------------------------------------------------------------------------------- */
-.mom-shell { display: grid; grid-template-columns: 200px 1fr; height: 100%; min-height: 100vh; }
+.mom-shell { display: grid; grid-template-columns: 220px 1fr; height: 100%; min-height: 100vh; }
 .mom-nav {
-  display: flex; flex-direction: column; gap: 2px; padding: 16px 12px; border-right: 1px solid var(--mom-line); background: var(--mom-surface);
+  display: flex; flex-direction: column; gap: 2px; padding: 18px 12px; border-right: 1px solid var(--mom-line); background: var(--mom-surface);
   position: sticky; top: 0; align-self: start; height: 100vh; overflow-y: auto;
 }
-.mom-nav-group > button { width: 100%; justify-content: space-between; border-color: transparent; background: transparent; }
-.mom-nav-group > button.on { background: var(--mom-bg); border-color: var(--mom-line); font-weight: 600; }
-.mom-nav-section { font-size: .72rem; text-transform: uppercase; letter-spacing: .06em; color: var(--mom-muted); padding: 14px 10px 4px; }
-.mom-brand { font-weight: 700; font-size: 1.15rem; padding: 4px 10px 6px; letter-spacing: -0.01em; }
-.mom-count { font-size: .72rem; font-weight: 600; background: var(--mom-accent); color: var(--mom-on-accent); border-radius: 99px; padding: 0 7px; }
+.mom .mom-nav-group > button { width: 100%; justify-content: space-between; border: 0; background: none; padding: 8px 10px; color: var(--mom-muted); white-space: nowrap; }
+.mom .mom-nav-group > button:hover:not(:disabled) { background: var(--mom-subtle); color: var(--mom-fg); }
+.mom .mom-nav-group > button.on { background: var(--mom-accent-soft); color: var(--mom-accent); }
+.mom-nav-section { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; color: var(--mom-muted); padding: 14px 10px 4px; }
+.mom-brand { display: flex; align-items: center; gap: 10px; font-weight: 650; font-size: 15px; letter-spacing: -0.02em; padding: 4px 10px 14px; }
+.mom-logo { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 8px; background: var(--mom-accent); color: var(--mom-on-accent); flex: none; }
+.mom-count { min-width: 20px; height: 20px; padding: 0 6px; border-radius: 99px; background: var(--mom-accent); color: var(--mom-on-accent); font-size: 11.5px; font-weight: 600; display: inline-grid; place-items: center; }
 .mom-nav-foot { margin-top: auto; display: grid; gap: 8px; font-size: .82rem; padding: 8px 10px 0; }
 .mom-fresh.stale { color: var(--mom-warning); }
 .mom-job { display: grid; gap: 4px; }
 .mom-progress { height: 4px; background: var(--mom-line); border-radius: 2px; overflow: hidden; }
 .mom-progress > div { height: 100%; background: var(--mom-accent); transition: width .3s; }
-.mom-main { padding: calc(22px * var(--mom-space)) 30px 48px; overflow: auto; min-width: 0; max-width: 1480px; }
-.mom-page-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
+.mom-main { padding: calc(32px * var(--mom-space)) 40px 48px; overflow: auto; min-width: 0; max-width: 1480px; }
+.mom-page-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 12px; flex-wrap: wrap; margin-bottom: 22px; }
 .mom-page-head p { margin: 0; }
 
-.mom-banner { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 8px 12px; border-radius: var(--mom-radius-sm); margin-bottom: 14px; background: color-mix(in srgb, var(--mom-warning) 13%, var(--mom-surface)); }
-.mom-banner-error { background: color-mix(in srgb, var(--mom-danger) 12%, var(--mom-surface)); }
-.mom-banner-info { background: color-mix(in srgb, var(--mom-accent) 10%, var(--mom-surface)); }
-.mom-banner-demo { background: color-mix(in srgb, var(--mom-p3) 18%, var(--mom-surface)); }
+.mom-banner { --tone: var(--mom-warning); display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 9px 12px; font-size: 13px; border-radius: var(--mom-radius-sm); margin-bottom: 14px; background: color-mix(in srgb, var(--tone) 9%, var(--mom-surface)); border: 1px solid color-mix(in srgb, var(--tone) 28%, transparent); }
+.mom-banner-error { --tone: var(--mom-danger); }
+.mom-banner-info { --tone: var(--mom-accent); }
+.mom-banner-demo { --tone: var(--mom-warning); }
 .mom-review button.on { border-color: var(--mom-accent); font-weight: 600; }
 
 .mom-card { background: var(--mom-surface); border: 1px solid var(--mom-line); border-radius: var(--mom-radius); padding: calc(16px * var(--mom-space)) 18px; margin-bottom: 16px; box-shadow: var(--mom-shadow); min-width: 0; }
@@ -165,7 +180,8 @@
 .mom-seg { display: inline-flex; border: 1px solid var(--mom-line); border-radius: var(--mom-radius-sm); overflow: hidden; background: var(--mom-surface); }
 .mom .mom-seg > button { border: none; border-radius: 0; border-right: 1px solid var(--mom-line); background: transparent; padding: .32em .75em; }
 .mom .mom-seg > button:last-child { border-right: none; }
-.mom .mom-seg > button.on { background: var(--mom-accent); color: var(--mom-on-accent); font-weight: 600; }
+.mom .mom-seg > button { padding: 6px 12px; }
+.mom .mom-seg > button.on { background: var(--mom-accent-soft); color: var(--mom-accent); }
 .mom .mom-seg-small > button { padding: .12em .6em; font-size: .82rem; }
 .mom-search { min-width: 260px; }
 .mom-dropdown { position: relative; }
@@ -174,7 +190,7 @@
 .mom-dropdown-body { position: absolute; z-index: 10; top: calc(100% + 4px); left: 0; min-width: 220px; display: grid; gap: 6px; padding: 10px; background: var(--mom-surface); border: 1px solid var(--mom-line); border-radius: var(--mom-radius-sm); box-shadow: var(--mom-shadow-lg); }
 .mom-crumbs { display: flex; align-items: center; gap: 8px; margin: -4px 0 12px; font-size: .92rem; }
 .mom-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
-.mom .mom-chip { border-radius: 99px; padding: .2em .75em; font-size: .85rem; }
+.mom .mom-chip { border-radius: 99px; padding: 4px 11px; font-size: 13px; }
 
 /* ---- figures, stat tiles, hero --------------------------------------------------------------- */
 .mom-figure { margin: 0 0 16px; display: grid; gap: 10px; align-content: start; }
@@ -312,8 +328,9 @@
 
 /* nav: habits listed under Progress */
 .mom-nav-habits { list-style: none; margin: 2px 0 6px; padding: 0 0 0 6px; display: grid; gap: 1px; }
-.mom .mom-nav-habits button { width: 100%; border-color: transparent; background: transparent; font-size: .88rem; padding: .2em .6em; justify-content: flex-start; }
-.mom .mom-nav-habits button.on { background: var(--mom-bg); border-color: var(--mom-line); font-weight: 600; }
+.mom .mom-nav-habits button { width: 100%; border: 0; background: none; font-size: 13.5px; padding: 5px 10px; justify-content: flex-start; color: var(--mom-fg); font-weight: 400; }
+.mom .mom-nav-habits button:hover:not(:disabled) { background: var(--mom-subtle); }
+.mom .mom-nav-habits button.on { background: var(--mom-accent-soft); color: var(--mom-accent); font-weight: 500; }
 .mom-nav-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; text-align: left; }
 .mom-nav-streak { font-size: .72rem; color: var(--mom-muted); font-variant-numeric: tabular-nums; }
 

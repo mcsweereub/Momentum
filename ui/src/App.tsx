@@ -121,7 +121,14 @@ export function App({ initialView }: { navigate?: (appId: string, path: string) 
   return (
     <div className="mom-shell">
       <nav className="mom-nav" aria-label="Momentum">
-        <div className="mom-brand">Momentum</div>
+        <div className="mom-brand">
+          <span className="mom-logo" aria-hidden="true">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M3 12h4l3 -8l4 16l3 -8h4" />
+            </svg>
+          </span>
+          Momentum
+        </div>
         {NAV.map((n) => (
           <div key={n.view} className="mom-nav-group">
             {n.section && <div className="mom-nav-section">{n.section}</div>}
