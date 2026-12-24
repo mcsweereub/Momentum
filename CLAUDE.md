@@ -11,8 +11,7 @@ The user logs habits by dictating to Claude Code, which runs the `momentum` CLI 
 habit while working in this repo, use the CLI the same way: `uv run momentum --source claude log ...`.
 
 ## Rules
-- Keep `hubcontract.py` identical in behaviour to TheInformantGUI's copy, with no momentum imports:
-  it moves into a shared hub-kit package later.
+- Don't edit `hubcontract.py` here: it's a copy of `shared/hubcontract.py` in the Orpheus repo (`scripts/sync-contract.ps1` there updates it).
 - The session token is never optional (create_app needs one; tests use conftest TOKEN/AUTH) and is
   only accepted as the X-Hub-Token header. CORS/framing only for explicit origins (HUB_ORIGIN, --dev).
 - Every entry write goes through `habits.log` / `update_entry` / `delete_entry` (the API, the CLI and

@@ -48,7 +48,7 @@ src/momentum/
   skill.md        the Claude Code skill `momentum install-skill` writes to ~/.claude/skills/momentum
   api/app.py      FastAPI; api/serve.py = `momentum-api --port N` (what the hub starts)
   desktop.py      `momentum-gui`: API on a free port + token, native pywebview window
-  hubcontract.py  backend contract helper (copy of TheInformantGUI's; moves to hub-kit later)
+  hubcontract.py  backend contract helper (copy of Orpheus's shared/hubcontract.py)
 ui/               React + Vite: dist/ (standalone) and dist-module/ (hub module, React external)
   src/charts/     LineChart, ColumnChart (with target lines), Heatmap, StatTile/Sparkline, ChartCard
   src/views/      Today, Progress, Habit (one habit's page), Habits (manage), History, Settings
