@@ -31,7 +31,7 @@ Claude Code what you did, and Momentum shows your streaks and how consistent you
   **typed logging** on Today ("3 water, gym, bed 23:40"); **tags** on entries (travel, ill).
 - **Insights**: patterns between habits and tags ("on days you exercise, mood averages 7.4 vs 6.1"),
   with the number of days behind each; **weight trend** with a projected date for a target.
-- **CSV export and import** (a backup, or a phone/watch export for one habit).
+- **CSV export and import** (a backup, a phone/watch export for one habit, or a workout log read back).
 - **Charts**: streaks, a rolling consistency line, values against the target, calendar heatmaps, and a
   Progress page across every habit. Every chart has a table view.
 - **Dictation through Claude Code**: "log 3 glasses of water, a 5k run and mood 7" and Claude logs it
@@ -170,6 +170,26 @@ uv run momentum edit-habit running --from cardio:km:run
 - A linked habit with a value logged by hand on a day keeps it, and `eat` / `workout` say so. A day with
   no food logged is "no data" for a food habit, not a day under your calorie limit.
 - The habit CSV export leaves filled-in values out; use `export --what training` or `--what food`.
+
+### Importing past workouts
+
+```powershell
+uv run momentum export --what training --out workouts.csv
+uv run momentum import-training workouts.csv --dry-run    # shows what would happen, writes nothing
+uv run momentum import-training workouts.csv
+```
+
+- The file is the one the export writes: `date, exercise, kind, reps, weight_kg, distance_km, minutes,
+  heart_rate, note, source`, one row per set or cardio effort. To type up old workouts, use the same
+  header; `date` and `exercise` must be there, and columns you don't need can be left out.
+- All or nothing: one bad row and nothing is written, with the row numbers listed.
+- Safe to run twice: rows already logged (same date, exercise, numbers and note) are skipped. Three
+  identical sets count as three.
+- Exercises you don't have yet are created; check the names in the `--dry-run` for typos. Linked habits
+  are filled for the imported days.
+- `undo --workout` leaves imports alone; remove rows with `delete-sets` (ids are in `momentum training`).
+- Exports from Strong, Hevy and Strava are **not** read: none of the help pages checked (January 2027)
+  lists their columns.
 
 ## How progress is worked out
 

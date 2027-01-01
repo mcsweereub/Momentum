@@ -1,8 +1,9 @@
 """Workouts: strength sets and cardio efforts, their history and personal bests.
 
 One row in `training` per strength set (reps, kg) or cardio effort (km, minutes, heart rate). A
-"workout" is simply what was logged on a date. `log_workout` / `delete_rows` are the only write
-paths, and refill any habit linked to the log (`habits.rederive_linked`).
+"workout" is simply what was logged on a date. `log_workout`, `import_rows` (a CSV export read back)
+and `delete_rows` are the only write paths, and refill any habit linked to the log
+(`habits.rederive_linked`).
 
 Notation, the same in the CLI, the app and dictation, one string per exercise:
   strength  "60x8 60x8 62.5x6"   weight x reps (kg; "135lbx5" converts)
@@ -17,6 +18,7 @@ from __future__ import annotations
 import json
 import re
 import uuid
+from collections import Counter
 from collections.abc import Iterable
 from datetime import date, datetime, timedelta
 from typing import Any
@@ -248,6 +250,14 @@ def _day(day: date | str | None, today: date) -> date:
     return d
 
 
+def _insert(store: Store, ds: str, ex_id: int, row: dict[str, Any], *, note: str, source: str, batch: str,
+            demo: bool = False) -> None:
+    store.x("INSERT INTO training(date, exercise_id, reps, weight, distance, minutes, heart_rate, note, source, batch,"
+            " demo, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            (ds, ex_id, row.get("reps"), row.get("weight"), row.get("distance"), row.get("minutes"),
+             row.get("heart_rate"), note, source, batch, int(demo), now()))
+
+
 def log_workout(store: Store, items: list[dict[str, Any]], *, day: date | str | None = None, source: str = "app",
                 today: date | None = None, create: bool = False, demo: bool = False) -> dict[str, Any]:
     """Log several exercises at once, all or nothing. Each item: {exercise, sets, note?}. A name
@@ -277,10 +287,7 @@ def log_workout(store: Store, items: list[dict[str, Any]], *, day: date | str | 
                 before = bests(store, ex, up_to=ds)
                 note = str(it.get("note") or "").strip()[:500]
                 for row in rows:
-                    store.x("INSERT INTO training(date, exercise_id, reps, weight, distance, minutes, heart_rate, note, source, batch,"
-                            " demo, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
-                            (ds, ex["id"], row.get("reps"), row.get("weight"), row.get("distance"), row.get("minutes"),
-                             row.get("heart_rate"), note, source, batch, int(demo), now()))
+                    _insert(store, ds, ex["id"], row, note=note, source=source, batch=batch, demo=demo)
                 results.append({"exercise": ex["name"], "exercise_id": ex["id"], "kind": ex["kind"], "sets": rows,
                                 "words": sets_words(ex["kind"], rows), "records": _new_records(ex, rows, before)})
             except TrainingError as e:
@@ -291,6 +298,152 @@ def log_workout(store: Store, items: list[dict[str, Any]], *, day: date | str | 
             raise TrainingError("nothing to log")
         habits = H.rederive_linked(store, LINKS, ds, source)
     return {"date": ds, "logged": results, "habits": habits}
+
+
+# -- importing an export -----------------------------------------------------------------------------
+IMPORT_BATCH = "import-"  # batches `undo` leaves alone: one would take a whole history with it
+
+
+class _DryRun(Exception):
+    pass
+
+
+def _number(row: dict[str, str], col: str, top: float, places: int) -> float | None:
+    """A blank cell is None (so is a weight of 0: bodyweight)."""
+    text = row.get(col, "").strip()
+    if not text:
+        return None
+    try:
+        v = float(text)
+    except ValueError:
+        raise TrainingError(f"{col} {text!r} is not a number") from None
+    if col == "weight_kg" and v == 0:
+        return None
+    if not 0 < v <= top or round(v, places) == 0:  # also turns away nan and inf
+        raise TrainingError(f"{col} {text!r} is out of range (up to {top:g})")
+    return round(v, places)
+
+
+def _values(row: dict[str, str], kind: str) -> dict[str, Any]:
+    """One CSV row's numbers, held to the same limits as the typed notation."""
+    reps = _number(row, "reps", 1000, 3)
+    weight = _number(row, "weight_kg", 1000, 2)
+    distance = _number(row, "distance_km", 1000, 3)
+    minutes = _number(row, "minutes", 2880, 3)
+    hr = _number(row, "heart_rate", 250, 3)
+    if any(v is not None and v != int(v) for v in (reps, hr)):
+        raise TrainingError("reps and heart_rate are whole numbers")
+    if hr is not None and hr < 30:
+        raise TrainingError("heart_rate is 30 to 250")
+    if kind == "strength":
+        if reps is None:
+            raise TrainingError("a strength set needs reps")
+        if (distance, minutes, hr) != (None, None, None):
+            raise TrainingError("a strength set has no distance, minutes or heart rate")
+    else:
+        if distance is None and minutes is None:
+            raise TrainingError("cardio needs a distance_km or minutes")
+        if (reps, weight) != (None, None):
+            raise TrainingError("cardio has no reps or weight")
+    return {"reps": None if reps is None else int(reps), "weight": weight, "distance": distance, "minutes": minutes,
+            "heart_rate": None if hr is None else int(hr)}
+
+
+def _same_row(ds: str, ex_id: int, r: dict[str, Any], note: str) -> tuple[Any, ...]:
+    """What makes two rows the same one. Not the source: the same set is the same set whoever logged it."""
+    def near(v: float | None, places: int) -> float | None:
+        return None if v is None else round(v, places)
+
+    return (ds, ex_id, r["reps"], near(r["weight"], 2), near(r["distance"], 3), near(r["minutes"], 3), r["heart_rate"],
+            note.replace("\r\n", "\n").strip())
+
+
+def _import_exercise(store: Store, name: str, kind: str) -> tuple[dict[str, Any], bool]:
+    """The exercise a row names, creating it if need be (an export is a record of things done, so a
+    new name is not a question). Returns (exercise, whether it was created)."""
+    if kind and kind not in KINDS:
+        raise TrainingError(f"kind is strength or cardio, not {kind!r}")
+    ex = find_exercise(store, name)
+    known = None
+    if not ex:
+        known = _catalogue(name)
+        if known and kind and known[1] != kind:
+            known = None  # the file says this is something else that shares a name
+        if known:
+            ex = find_exercise(store, known[0])
+    if ex:
+        if kind and ex["kind"] != kind:
+            raise TrainingError(f"{ex['name']} is a {ex['kind']} exercise here, but the file says {kind}")
+        return ex, False
+    if known:
+        return add_exercise(store, known[0], known[1], muscle=known[2],
+                            aliases=[a for a in known[3] if not find_exercise(store, a)]), True
+    if not kind:
+        raise TrainingError("a new exercise needs a kind (strength or cardio)")
+    return add_exercise(store, name, kind), True
+
+
+def import_rows(store: Store, rows: list[tuple[int, dict[str, str]]], *, today: date | None = None,
+                dry_run: bool = False) -> dict[str, Any]:
+    """Rows of a training export, each (line number, {column: text}), all or nothing. A row already
+    in the log is skipped; identical sets are counted, so three 60x8 in the file and one in the log
+    adds two. A dry run does all of it and then rolls back, so it reports exactly what would happen."""
+    today = today or date.today()
+    batch = IMPORT_BATCH + uuid.uuid4().hex
+    errors: list[str] = []
+    new_exercises: list[str] = []
+    added: list[dict[str, Any]] = []
+    already = demo = 0
+    habits: dict[int, dict[str, Any]] = {}
+    try:
+        with store.transaction():
+            have = Counter(_same_row(r["date"], r["exercise_id"], r, r["note"])
+                           for r in store.q("SELECT * FROM training WHERE demo = 0"))
+            for line, row in rows:
+                source = row.get("source", "").strip().lower()
+                if source == "demo":  # made-up data must never pass as real
+                    demo += 1
+                    continue
+                name = row.get("exercise", "").strip()
+                try:
+                    text = row.get("date", "").strip()
+                    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}|\d{1,2}[/.]\d{1,2}[/.](\d{2}|\d{4})", text):
+                        raise TrainingError(f"not a date: {text!r} (YYYY-MM-DD or DD/MM/YYYY)")
+                    ds = _day(text, today).isoformat()
+                    if not name:
+                        raise TrainingError("no exercise name")
+                    ex, created = _import_exercise(store, name, row.get("kind", "").strip().lower())
+                    if created:
+                        new_exercises.append(ex["name"])
+                    values = _values(row, ex["kind"])
+                except TrainingError as e:
+                    errors.append(f"row {line}: {name + ': ' if name else ''}{e}")
+                    if len(errors) > 20:
+                        break
+                    continue
+                note = row.get("note", "").strip()[:500]
+                key = _same_row(ds, ex["id"], values, note)
+                if have[key]:
+                    have[key] -= 1
+                    already += 1
+                    continue
+                _insert(store, ds, ex["id"], values, note=note, batch=batch,
+                        source=source if source in H.SOURCES else "import")
+                added.append({"date": ds, "exercise": ex["name"], "words": set_words(ex["kind"], values)})
+            if errors:
+                raise TrainingError("nothing was imported:\n  " + "\n  ".join(errors))
+            for ds in sorted({a["date"] for a in added}):
+                for h in H.rederive_linked(store, LINKS, ds, "import"):
+                    total = habits.setdefault(h["habit_id"], {"habit": h["habit"], "filled": 0, "kept": 0})
+                    total["kept" if h.get("kept") else "filled"] += 1
+            if dry_run:
+                raise _DryRun
+    except _DryRun:
+        pass
+    dates = sorted(a["date"] for a in added)
+    return {"rows": len(rows), "added": len(added), "already": already, "demo": demo, "dry_run": dry_run,
+            "first": dates[0] if dates else None, "last": dates[-1] if dates else None,
+            "new_exercises": new_exercises, "habits": list(habits.values()), "preview": added[:50]}
 
 
 def delete_rows(store: Store, ids: list[int]) -> list[dict[str, Any]]:
@@ -307,8 +460,10 @@ def delete_rows(store: Store, ids: list[int]) -> list[dict[str, Any]]:
 
 
 def undo(store: Store, source: str) -> list[dict[str, Any]]:
-    """Take back everything the last `log_workout` from `source` wrote."""
-    last = store.one("SELECT batch FROM training WHERE source = ? ORDER BY id DESC LIMIT 1", (source,))
+    """Take back everything the last `log_workout` from `source` wrote. Imported rows keep their
+    original source but are not something to undo."""
+    last = store.one("SELECT batch FROM training WHERE source = ? AND batch NOT LIKE ? ORDER BY id DESC LIMIT 1",
+                     (source, IMPORT_BATCH + "%"))
     if not last:
         return []
     return delete_rows(store, [r["id"] for r in store.q("SELECT id FROM training WHERE batch = ?", (last["batch"],))])
