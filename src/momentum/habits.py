@@ -26,8 +26,9 @@ and a day with nothing logged is clean. A `caveat` says, in words, what doesn't 
 goal ("10 minutes to message a friend is fine"); Claude reads it before logging.
 
 A habit can be worked out from others (`derive`): sleep = wake-up time minus the previous evening's
-bedtime. Those entries are marked `auto`, written here whenever a bedtime or wake-up is logged, and
-give way to a sleep logged by hand.
+bedtime; or filled from the food log (calories, protein...) or the workout log (done a workout, cardio
+km or minutes). Those entries are marked `auto`, written here whenever their source changes, and give
+way to a value logged by hand.
 """
 
 from __future__ import annotations
@@ -49,6 +50,9 @@ BREAK_KINDS = ("vacation", "sick", "other")
 DEFAULT_AGGREGATE = {"check": "sum", "count": "sum", "amount": "sum", "duration": "sum", "scale": "avg", "time": "last"}
 MAX_VALUE = 1e9
 DAY_MIN = 1440
+# habits filled from the food and workout logs (`derive`); the field is a food_log column
+FOOD_FIELDS = {"kcal": "kcal", "protein": "g", "carbs": "g", "fat": "g", "fibre": "g"}
+CARDIO_FIELDS = {"km": "distance", "min": "minutes"}
 
 
 # -- times of day ------------------------------------------------------------------------------
@@ -233,12 +237,8 @@ def clean_habit(values: dict[str, Any], existing: dict[str, Any] | None = None) 
     d = h.get("derive")
     if isinstance(d, str):
         d = json.loads(d) if d.strip() else None
-    if d:
-        if kind != "duration" or not isinstance(d, dict) or d.get("type") != "sleep" \
-                or not isinstance(d.get("bed"), int) or not isinstance(d.get("wake"), int) or d["bed"] == d["wake"]:
-            raise HabitError("only a duration habit can be worked out, from a bedtime and a wake-up habit")
-        d = {"type": "sleep", "bed": d["bed"], "wake": d["wake"]}
-    h["derive"] = d or None
+    d = _clean_derive(h, d) if d else None
+    h["derive"] = d
     h["category"] = str(h.get("category") or "").strip()[:40]
     h["description"] = str(h.get("description") or "").strip()[:300]
     color = int(h.get("color") or 0)
@@ -255,6 +255,39 @@ def clean_habit(values: dict[str, Any], existing: dict[str, Any] | None = None) 
     h["sort"] = int(h.get("sort") or 0)
     h["archived"] = bool(h.get("archived"))
     return h
+
+
+def _clean_derive(h: dict[str, Any], d: Any) -> dict[str, Any]:
+    """Check a habit's link fits its kind; a linked total is always summed, in the log's unit."""
+    t = d.get("type") if isinstance(d, dict) else None
+    if t == "sleep":
+        if h["kind"] != "duration" or not isinstance(d.get("bed"), int) or not isinstance(d.get("wake"), int) or d["bed"] == d["wake"]:
+            raise HabitError("only a duration habit can be worked out, from a bedtime and a wake-up habit")
+        return {"type": "sleep", "bed": d["bed"], "wake": d["wake"]}
+    if t == "workout":
+        if h["kind"] != "check":
+            raise HabitError("only a done/not-done habit can be filled from workouts")
+        return {"type": "workout"}
+    if t == "food":
+        field = d.get("field")
+        if field not in FOOD_FIELDS:
+            raise HabitError(f"the food log has: {', '.join(FOOD_FIELDS)}")
+        if h["kind"] != "amount":
+            raise HabitError("a habit filled from the food log has to be an amount")
+        h["unit"], h["aggregate"] = FOOD_FIELDS[field], "sum"
+        return {"type": "food", "field": field}
+    if t == "cardio":
+        field, ex = d.get("field"), d.get("exercise")
+        want = {"km": "amount", "min": "duration"}.get(field)
+        if not want:
+            raise HabitError("cardio gives km or min")
+        if h["kind"] != want:
+            raise HabitError(f"a habit filled with cardio {field} has to be {'an amount' if want == 'amount' else 'a duration'}")
+        h["aggregate"] = "sum"
+        if field == "km":
+            h["unit"] = "km"
+        return {"type": "cardio", "field": field, "exercise": ex if isinstance(ex, int) else None}
+    raise HabitError("a habit can be worked out from sleep times, the food log, workouts or cardio")
 
 
 def _has_entries_hint(existing: dict[str, Any]) -> bool:
@@ -292,6 +325,8 @@ def create_habit(store: Store, values: dict[str, Any], *, today: date | None = N
     cols = ", ".join(_COLS)
     hid = store.x(f"INSERT INTO habits({cols}, demo, start_date, created_at) VALUES ({', '.join('?' * (len(_COLS) + 3))})",
                   (*_row(h), int(demo), iso(today or date.today()), now()))
+    if h["derive"]:
+        rederive_all(store, store.habit(hid))  # type: ignore[arg-type]
     return store.habit(hid)  # type: ignore[return-value]
 
 
@@ -303,6 +338,11 @@ def _row(h: dict[str, Any]) -> tuple[Any, ...]:
 def _check_derive(store: Store, h: dict[str, Any], hid: int | None) -> None:
     d = h.get("derive")
     if not d:
+        return
+    if d["type"] == "cardio" and d["exercise"] is not None:
+        if not store.one("SELECT 1 AS x FROM exercises WHERE id = ? AND kind = 'cardio'", (d["exercise"],)):
+            raise HabitError("pick a cardio exercise")
+    if d["type"] != "sleep":
         return
     for key in ("bed", "wake"):
         src = store.habit(d[key])
@@ -345,7 +385,7 @@ def delete_habit(store: Store, hid: int) -> int:
                 else:
                     store.x("DELETE FROM breaks WHERE id = ?", (b["id"],))
         for h in store.habits(include_archived=True):
-            if h.get("derive") and hid in (h["derive"]["bed"], h["derive"]["wake"]):
+            if h.get("derive") and hid in (h["derive"].get("bed"), h["derive"].get("wake")):
                 store.x("UPDATE habits SET derive = '' WHERE id = ?", (h["id"],))
         return store.x("DELETE FROM habits WHERE id = ?", (hid,))
 
@@ -502,6 +542,13 @@ def log(store: Store, habit: dict[str, Any], value: float | None = None, *, day:
     ds = iso(d)
     out: dict[str, Any] = {"entry": None, "created": False, "removed": 0}
     with store.transaction():
+        link = (habit.get("derive") or {}).get("type")
+        if link in ("food", "cardio") and mode == "add":
+            auto = store.one("SELECT value FROM entries WHERE habit_id = ? AND date = ? AND auto = 1", (habit["id"], ds))
+            if auto:
+                where, how = ("food", "`momentum eat`") if link == "food" else ("workout", "`momentum workout`")
+                raise HabitError(f"{habit['name']} on {ds} comes from the {where} log ({fmt_value(habit, auto['value'])}). "
+                                 f"Add to it with {how}, or use --set to replace the day's total")
         if habit.get("derive"):  # logged by hand: it replaces the worked-out value for that day
             store.x("DELETE FROM entries WHERE habit_id = ? AND date = ? AND auto = 1", (habit["id"], ds))
         if mode == "set":
@@ -545,7 +592,7 @@ def _derived_from(store: Store, habit: dict[str, Any]) -> list[tuple[dict[str, A
     out = []
     for h in store.habits(include_archived=True):
         d = h.get("derive")
-        if d and habit["id"] in (d["bed"], d["wake"]):
+        if d and d["type"] == "sleep" and habit["id"] in (d["bed"], d["wake"]):
             out.append((h, "bed" if d["bed"] == habit["id"] else "wake"))
     return out
 
@@ -562,38 +609,87 @@ def _rederive_from(store: Store, habit: dict[str, Any], ds: str, source: str = "
     return out
 
 
+def _worked_out(store: Store, d: dict[str, Any], ds: str) -> tuple[float, str] | None:
+    """(value, note) for a linked habit on `ds`, or None when its source has nothing for that day."""
+    if d["type"] == "sleep":
+        bed_h, wake_h = store.habit(d["bed"]), store.habit(d["wake"])
+        if not bed_h or not wake_h:
+            return None
+        bed = day_value(store, bed_h, iso(date.fromisoformat(ds) - timedelta(days=1)))
+        wake = day_value(store, wake_h, ds)
+        if bed is None or wake is None or not (wake - bed) % DAY_MIN:
+            return None
+        return float((wake - bed) % DAY_MIN), f"from bedtime {fmt_clock(bed)} and wake-up {fmt_clock(wake)}"
+    if d["type"] == "food":
+        col = d["field"]
+        assert col in FOOD_FIELDS  # it goes into the SQL
+        r = store.one(f"SELECT SUM({col}) AS v, COUNT(*) AS n, COUNT({col}) AS known FROM food_log WHERE date = ?", (ds,))
+        if not r or not r["known"]:
+            return None
+        missing = r["n"] - r["known"]
+        return round(r["v"], 1), "from the food log" + (f" ({missing} item(s) without {col})" if missing else "")
+    if d["type"] == "workout":
+        r = store.one("SELECT COUNT(*) AS n FROM training WHERE date = ?", (ds,))
+        return (1.0, "from the workout log") if r and r["n"] else None
+    col = CARDIO_FIELDS[d["field"]]
+    sql = (f"SELECT SUM(t.{col}) AS v FROM training t JOIN exercises e ON e.id = t.exercise_id "
+           "WHERE t.date = ? AND e.kind = 'cardio'")
+    args: list[Any] = [ds]
+    if d["exercise"] is not None:
+        sql += " AND e.id = ?"
+        args.append(d["exercise"])
+    r = store.one(sql, args)
+    return (round(r["v"], 3), "from the workout log") if r and r["v"] else None
+
+
 def rederive(store: Store, habit: dict[str, Any], ds: str, source: str = "app") -> dict[str, Any] | None:
-    """Work out `habit` (sleep) on `ds` = wake-up on ds - bedtime on the evening before. A value
-    logged by hand that day wins; a missing bedtime or wake-up clears the worked-out value."""
+    """Work out `habit` on `ds` from its source (bedtime and wake-up, the food log, workouts). A
+    value logged by hand that day wins; a source with nothing for the day clears the worked-out value."""
     d = habit.get("derive")
     if not d:
-        return None
-    bed_h, wake_h = store.habit(d["bed"]), store.habit(d["wake"])
-    if not bed_h or not wake_h:
         return None
     with store.transaction():
         if store.one("SELECT 1 AS x FROM entries WHERE habit_id = ? AND date = ? AND auto = 0", (habit["id"], ds)):
             return None
         store.x("DELETE FROM entries WHERE habit_id = ? AND date = ? AND auto = 1", (habit["id"], ds))
-        bed = day_value(store, bed_h, iso(date.fromisoformat(ds) - timedelta(days=1)))
-        wake = day_value(store, wake_h, ds)
-        if bed is None or wake is None:
+        got = _worked_out(store, d, ds)
+        if got is None:
             return None
-        minutes = (wake - bed) % DAY_MIN
-        if not minutes:
-            return None
-        note = f"from bedtime {fmt_clock(bed)} and wake-up {fmt_clock(wake)}"
-        e = _insert(store, habit["id"], ds, float(minutes), note, source if source in SOURCES else "app", auto=True)
-    return {"habit": habit["name"], "habit_id": habit["id"], "date": ds, "value": minutes, "entry": e}
+        value, note = got
+        e = _insert(store, habit["id"], ds, value, note, source if source in SOURCES else "app", auto=True)
+    return {"habit": habit["name"], "habit_id": habit["id"], "date": ds, "value": value, "words": fmt_value(habit, value),
+            "entry": e}
+
+
+def rederive_linked(store: Store, types: tuple[str, ...], ds: str, source: str = "app") -> list[dict[str, Any]]:
+    """After the food or workout log changed on `ds`: refill every habit fed by it. A habit whose
+    hand-logged value stands is reported too ({kept: True}), so nothing is silently left out."""
+    out = []
+    with store.transaction():
+        for h in store.habits():
+            d = h.get("derive")
+            if not d or d["type"] not in types:
+                continue
+            r = rederive(store, h, ds, source)
+            if r:
+                out.append(r)
+            elif _worked_out(store, d, ds) is not None:
+                v = day_value(store, h, ds)
+                out.append({"habit": h["name"], "habit_id": h["id"], "date": ds, "value": v, "words": fmt_value(h, v),
+                            "kept": True})
+    return out
 
 
 def rederive_all(store: Store, habit: dict[str, Any]) -> int:
-    """Fill a newly linked sleep habit in from every logged wake-up."""
+    """Fill a newly linked habit in from everything its source already has."""
     d = habit.get("derive")
     if not d:
         return 0
-    days = [r["date"] for r in store.q("SELECT DISTINCT date FROM entries WHERE habit_id = ?", (d["wake"],))]
-    return sum(1 for ds in days if rederive(store, habit, ds))
+    if d["type"] == "sleep":
+        rows = store.q("SELECT DISTINCT date FROM entries WHERE habit_id = ?", (d["wake"],))
+    else:
+        rows = store.q(f"SELECT DISTINCT date FROM {'food_log' if d['type'] == 'food' else 'training'}")
+    return sum(1 for r in rows if rederive(store, habit, r["date"]))
 
 
 def update_entry(store: Store, eid: int, *, value: float | None = None, note: str | None = None,

@@ -19,6 +19,7 @@ from .. import habits as H
 from ..hubcontract import HubGuard, SecurityHeaders
 from ..store import Store, decode_entry
 from ..templates import TEMPLATES
+from . import fitness
 
 DATE_RX = r"^\d{4}-\d{2}-\d{2}$"
 
@@ -28,9 +29,11 @@ class Strict(BaseModel):
 
 
 class DeriveIn(Strict):
-    type: Literal["sleep"] = "sleep"
-    bed: int
-    wake: int
+    type: Literal["sleep", "food", "workout", "cardio"] = "sleep"
+    bed: int | None = None
+    wake: int | None = None
+    field: Literal["kcal", "protein", "carbs", "fat", "fibre", "km", "min"] | None = None
+    exercise: int | None = None
 
 
 class HabitIn(Strict):
@@ -388,9 +391,10 @@ def create_app(store: Store, *, token: str, origins: list[str] | None = None, do
         return analytics.insights(store, _day(date_from, t - timedelta(days=89)), _day(date_to, t), today=t)
 
     @app.get("/api/export.csv")
-    def export() -> PlainTextResponse:
-        return PlainTextResponse(transfer.export_csv(store), media_type="text/csv",
-                                 headers={"Content-Disposition": f'attachment; filename="momentum-{today_fn().isoformat()}.csv"'})
+    def export(what: Literal["habits", "training", "food"] = "habits") -> PlainTextResponse:
+        text = transfer.export_csv(store) if what == "habits" else transfer.export_log(store, what)
+        name = f"momentum-{'' if what == 'habits' else what + '-'}{today_fn().isoformat()}.csv"
+        return PlainTextResponse(text, media_type="text/csv", headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
     @app.post("/api/import")
     def import_rows(body: ImportIn) -> dict[str, Any]:
@@ -402,6 +406,8 @@ def create_app(store: Store, *, token: str, origins: list[str] | None = None, do
     def progress(date_from: str | None = None, date_to: str | None = None) -> dict[str, Any]:
         t = today_fn()
         return analytics.progress(store, _day(date_from, t - timedelta(days=89)), _day(date_to, t), today=t)
+
+    fitness.register(app, store, today_fn)
 
     # -- demo ----------------------------------------------------------------------------------
     @app.post("/api/demo")

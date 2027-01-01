@@ -77,6 +77,58 @@ CREATE TABLE IF NOT EXISTS routines (          -- several habits logged in one g
   sort INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS exercises (         -- things you do in a workout (training.py)
+  id INTEGER PRIMARY KEY,
+  name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  kind TEXT NOT NULL,                       -- strength | cardio
+  muscle TEXT NOT NULL DEFAULT '',
+  aliases TEXT NOT NULL DEFAULT '[]',
+  demo INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS training (          -- one row per strength set or cardio effort
+  id INTEGER PRIMARY KEY,
+  date TEXT NOT NULL,
+  exercise_id INTEGER NOT NULL REFERENCES exercises(id),
+  reps INTEGER,                             -- strength
+  weight REAL,                              -- kg; NULL = bodyweight
+  distance REAL,                            -- cardio, km
+  minutes REAL,                             -- cardio
+  heart_rate INTEGER,                       -- cardio, average bpm
+  note TEXT NOT NULL DEFAULT '',
+  source TEXT NOT NULL DEFAULT 'app',
+  batch TEXT NOT NULL DEFAULT '',           -- rows logged in one go (what undo removes)
+  demo INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS training_date ON training(date);
+CREATE INDEX IF NOT EXISTS training_exercise ON training(exercise_id, date);
+CREATE TABLE IF NOT EXISTS foods (             -- saved foods and meals, per serving (food.py)
+  id INTEGER PRIMARY KEY,
+  name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  serving TEXT NOT NULL DEFAULT '',         -- what one serving is ("1 bowl", "100 g")
+  kcal REAL NOT NULL,
+  protein REAL, carbs REAL, fat REAL, fibre REAL,   -- grams; NULL = not known
+  aliases TEXT NOT NULL DEFAULT '[]',
+  demo INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS food_log (          -- what was eaten; numbers are copied, so editing a food keeps history
+  id INTEGER PRIMARY KEY,
+  date TEXT NOT NULL,
+  meal TEXT NOT NULL DEFAULT '',            -- '' | breakfast | lunch | dinner | snack
+  name TEXT NOT NULL,
+  servings REAL NOT NULL DEFAULT 1,
+  kcal REAL NOT NULL,                       -- totals for these servings
+  protein REAL, carbs REAL, fat REAL, fibre REAL,
+  estimated INTEGER NOT NULL DEFAULT 0,     -- 1 = the numbers are a guess
+  note TEXT NOT NULL DEFAULT '',
+  source TEXT NOT NULL DEFAULT 'app',
+  batch TEXT NOT NULL DEFAULT '',
+  demo INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS food_log_date ON food_log(date);
 CREATE TABLE IF NOT EXISTS settings (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
@@ -92,7 +144,7 @@ INSERT OR IGNORE INTO meta(k, v) VALUES ('revision', 0);
 TRIGGERS = "".join(
     f"CREATE TRIGGER IF NOT EXISTS rev_{t}_{op[0].lower()} AFTER {op} ON {t} "
     "BEGIN UPDATE meta SET v = v + 1 WHERE k = 'revision'; END;\n"
-    for t in ("habits", "entries", "settings", "breaks", "routines")
+    for t in ("habits", "entries", "settings", "breaks", "routines", "exercises", "training", "foods", "food_log")
     for op in ("INSERT", "UPDATE", "DELETE")
 )
 
