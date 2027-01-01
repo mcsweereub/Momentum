@@ -1,5 +1,5 @@
-/* Everything is scoped under .mom so the module never restyles the hub around it.
-   Tokens are CSS variables mapped from the shared hub theme (--hub-*, see src/theme.ts), with
+/* Everything is scoped under .mom.
+   Tokens are CSS variables mapped from the shared hub theme's names (--hub-*), with
    Momentum's own light/dark values (--mom-d-*) as fallbacks. Never hard-code colours in rules.
    Chart colours mean the same everywhere: one palette slot per group (charts/colors.ts). */
 

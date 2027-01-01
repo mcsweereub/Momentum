@@ -14,7 +14,6 @@
     "startupTimeoutSeconds": 30
   },
   "ui": {
-    "module": { "package": "@hub/momentum-ui", "path": "ui/dist-module/momentum-ui.js", "css": "ui/dist-module/momentum-ui.css", "export": "MomentumModule" },
     "iframe": { "path": "/#token={token}" }
   }
 }
