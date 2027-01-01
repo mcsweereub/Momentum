@@ -87,6 +87,36 @@ cd ui; npm run dev                   # then open that link (http://localhost:517
 
 Tests: `uv run pytest`. Lint: `uv run ruff check src tests`.
 
+## On your phone
+
+A small web app for the phone: log by tapping, typing or dictating, fix earlier days, and see streaks.
+It talks to this laptop, so there is one copy of your data and no cloud account. Habits, breaks and
+routines are still added and changed on the laptop.
+
+**Set up once** (iPhone; Android works the same way):
+
+1. Build the app: `cd ui; npm install; npm run build`.
+2. Install [Tailscale](https://tailscale.com/download) (free personal plan) on the laptop and the phone,
+   signed in to the same account. It gives the two a private, encrypted connection from anywhere.
+3. On the laptop: `tailscale serve --bg 47650` (the first time it asks you to allow HTTPS). Use
+   `serve`, never `funnel`, which would publish it to the whole internet.
+4. On the laptop: `uv run momentum-phone`. It shows a QR code; point the phone's camera at it.
+5. In Safari: **More** > **Copy key**, then Share > **Add to Home Screen**. Open the new icon and paste the
+   key (a home-screen app on iPhone doesn't share Safari's storage, so it asks once).
+6. So you don't have to start it by hand: `uv run momentum-phone autostart on` (`off` to undo).
+
+**When the laptop is asleep or off**, the app still opens, shows the last numbers it saw, and keeps what
+you log. It sends it the next time it's open and can reach the laptop (not in the background), and
+sending twice never logs twice.
+
+**Quick try without Tailscale**, at home only: `uv run momentum-phone --lan`, and allow it if Windows
+Firewall asks. This is plain HTTP, so anyone on that network could read the key, and the app can't open
+while the laptop is off. Run `uv run momentum-phone new-key` afterwards if the network wasn't yours.
+
+`momentum-phone link` shows the code again; `momentum-phone new-key` signs every phone out (restart the
+server after it). The phone can read and log, and delete single entries; it can't delete habits or
+export your history. The key is kept in `.momentum_data/phone.json`.
+
 ## Logging by talking to Claude Code
 
 `uv run momentum install-skill` writes a Claude Code skill to `~/.claude/skills/momentum/SKILL.md`.

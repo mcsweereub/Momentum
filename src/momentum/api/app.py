@@ -17,11 +17,14 @@ from pydantic import BaseModel, ConfigDict, Field
 from .. import APP_ID, analytics, demo, quick, transfer
 from .. import habits as H
 from ..hubcontract import HubGuard, SecurityHeaders
-from ..store import Store, decode_entry
+from ..store import Store, decode_entry, now
 from ..templates import TEMPLATES
 from . import fitness
 
 DATE_RX = r"^\d{4}-\d{2}-\d{2}$"
+
+
+CLIENT_ID_RX = r"^[A-Za-z0-9-]{8,64}$"
 
 
 class Strict(BaseModel):
@@ -90,6 +93,7 @@ class EntryIn(Strict):
     note: str = Field(default="", max_length=500)
     mode: Literal["add", "set"] = "add"
     tags: list[str] = Field(default_factory=list, max_length=8)
+    client_id: str | None = Field(default=None, pattern=CLIENT_ID_RX)
 
 
 class EntryPatch(Strict):
@@ -124,6 +128,7 @@ class RoutineIn(Strict):
 
 class DayIn(Strict):
     date: str | None = Field(default=None, pattern=DATE_RX)
+    client_id: str | None = Field(default=None, pattern=CLIENT_ID_RX)
 
 
 class QuickIn(Strict):
@@ -131,6 +136,7 @@ class QuickIn(Strict):
     date: str | None = Field(default=None, pattern=DATE_RX)
     dry_run: bool = False
     tags: list[str] = Field(default_factory=list, max_length=8)
+    client_id: str | None = Field(default=None, pattern=CLIENT_ID_RX)
 
 
 class ImportIn(Strict):
@@ -164,6 +170,18 @@ def create_app(store: Store, *, token: str, origins: list[str] | None = None, do
 
     app = FastAPI(title="Momentum API", version=version("momentum"), lifespan=lifespan,
                   docs_url="/docs" if docs else None, redoc_url=None, openapi_url="/openapi.json" if docs else None)
+
+    def once(client_id: str | None, write):
+        """Run `write` unless a write with this id already happened (then None). The phone app
+        resends anything it didn't get an answer to; the id and the entry commit together."""
+        if not client_id:
+            return write()
+        with store.transaction():
+            if store.one("SELECT 1 AS x FROM client_ops WHERE id = ?", (client_id,)):
+                return None
+            result = write()
+            store.x("INSERT INTO client_ops(id, created_at) VALUES (?, ?)", (client_id, now()))
+        return result
 
     @app.exception_handler(H.HabitError)
     async def habit_error(_req: Request, e: H.HabitError):
@@ -271,8 +289,10 @@ def create_app(store: Store, *, token: str, origins: list[str] | None = None, do
     def add_entry(body: EntryIn) -> dict[str, Any]:
         h = habit_or_404(body.habit_id)
         t = today_fn()
-        res = H.log(store, h, body.value, day=body.date or t.isoformat(), note=body.note, mode=body.mode, source="app", today=t,
-                    tags=body.tags)
+        res = once(body.client_id, lambda: H.log(store, h, body.value, day=body.date or t.isoformat(), note=body.note,
+                                                 mode=body.mode, source="app", today=t, tags=body.tags))
+        if res is None:
+            return {"duplicate": True}
         ev = analytics.evaluate(store, h, today=t)
         return {**res, "card": analytics.card(store, h, ev, date.fromisoformat(res["date"]))}
 
@@ -327,8 +347,11 @@ def create_app(store: Store, *, token: str, origins: list[str] | None = None, do
         items, problems = quick.parse(store, body.text)
         if body.dry_run or problems or not items:
             return {"items": items, "problems": problems, "logged": []}
-        res = H.log_many(store, [{"habit": i["habit"], "value": i["value"], "date": body.date, "tags": body.tags} for i in items],
-                         source="app", today=t)
+        res = once(body.client_id, lambda: H.log_many(
+            store, [{"habit": i["habit"], "value": i["value"], "date": body.date, "tags": body.tags} for i in items],
+            source="app", today=t))
+        if res is None:
+            return {"items": items, "problems": [], "logged": [], "duplicate": True}
         return {"items": items, "problems": [], "logged": [{"habit": r["habit"]["name"], "date": r["date"],
                                                             "value": H.fmt_value(r["habit"], r["value"])} for r in res]}
 
@@ -361,7 +384,10 @@ def create_app(store: Store, *, token: str, origins: list[str] | None = None, do
         r = next((x for x in store.routines() if x["id"] == rid), None)
         if not r:
             raise HTTPException(404, "no such routine")
-        res = H.log_many(store, [{"habit": r["name"], "date": body.date}], source="app", today=today_fn())
+        res = once(body.client_id, lambda: H.log_many(store, [{"habit": r["name"], "date": body.date}], source="app",
+                                                      today=today_fn()))
+        if res is None:
+            return {"logged": [], "duplicate": True}
         return {"logged": [{"habit": x["habit"]["name"], "date": x["date"]} for x in res]}
 
     # -- breaks ----------------------------------------------------------------------------------

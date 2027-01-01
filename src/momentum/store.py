@@ -129,6 +129,10 @@ CREATE TABLE IF NOT EXISTS food_log (          -- what was eaten; numbers are co
   created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS food_log_date ON food_log(date);
+CREATE TABLE IF NOT EXISTS client_ops (        -- ids of writes already done, so a resend from the phone isn't logged twice
+  id TEXT PRIMARY KEY,
+  created_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS settings (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL

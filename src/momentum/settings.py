@@ -18,5 +18,9 @@ def default_db_path() -> Path:
     return data_dir() / "momentum.sqlite3"
 
 
+def default_phone_dir() -> Path:
+    return Path(os.environ.get("MOMENTUM_PHONE_STATIC") or REPO_ROOT / "ui" / "dist-phone")
+
+
 def default_static_dir() -> Path:
     return Path(os.environ.get("MOMENTUM_GUI_STATIC") or REPO_ROOT / "ui" / "dist")

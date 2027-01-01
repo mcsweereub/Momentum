@@ -12,8 +12,9 @@
   },
   "scripts": {
     "dev": "vite",
-    "build": "tsc --noEmit && vite build && vite build --mode module",
-    "typecheck": "tsc --noEmit"
+    "build": "tsc --noEmit && vite build && vite build --mode module && vite build --mode phone",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test phone/outbox.test.mjs"
   },
   "peerDependencies": {
     "react": "^19.0.0",
