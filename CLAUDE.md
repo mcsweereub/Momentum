@@ -37,6 +37,11 @@ habit while working in this repo, use the CLI the same way: `uv run momentum --s
   wake-up changes (log / update / delete); a hand-logged value wins. Don't write auto entries elsewhere.
 - Several items at once (CLI log/batch, routines, typed logging `quick.py`, CSV import `transfer.py`) all
   go through `habits.log_many`. Names and aliases are unique across habits *and* routines.
+- Training (`training.py`) and food (`food.py`) have their own tables. A logged food copies its numbers, so editing a
+  saved food never changes history; guessed numbers are marked `estimated`. Undo removes one `batch`.
+- Phone app (`phone.py`, `ui/phone`): its own server and permanent key, separate from the hub token. It listens on
+  this PC only (Tailscale passes it on) unless `--lan`. Only the listed routes are open: no deleting habits, no export.
+  The phone queues writes while offline; `client_ops` stops a resend being logged twice.
 - No daily reminders: the end-of-week review (`analytics.review`: the week's last day and the first
   REVIEW_GRACE days of the next, dismissable per week) is the only nudge, in the UI and as a footer on
   `momentum habits` / `today` that tells Claude to run `momentum gaps`.
