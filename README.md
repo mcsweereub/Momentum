@@ -58,11 +58,11 @@ src/momentum/
   api/app.py      FastAPI; api/serve.py = `momentum-api --port N` (what the hub starts)
   desktop.py      `momentum-gui`: API on a free port + token, native pywebview window
   hubcontract.py  backend contract helper (copy of Orpheus's shared/hubcontract.py)
-ui/               React + Vite: dist/ (standalone) and dist-module/ (hub module, React external)
+ui/               React + Vite: dist/ (the app) and dist-phone/ (the phone app, from ui/phone)
   src/charts/     LineChart, ColumnChart (with target lines), Heatmap, StatTile/Sparkline, ChartCard
   src/views/      Today, Progress, Habit (one habit's page), Habits (manage), History, Settings
-  src/module.tsx  hub export: <MomentumModule apiBase token themePackage navigate initialView/> + manifest
-manifest.json     hub contract: how to start the backend and where the module / iframe UI is
+  src/module.tsx  the whole app as one component, <MomentumModule/>, rendered by src/main.tsx
+manifest.json     hub contract: how to start the backend and where the iframe UI is
 ```
 
 ## Run
@@ -223,7 +223,7 @@ The same contract as Finigan and TheInformantGUI (`hubcontract.py` is a verbatim
 - sends security headers: a self-only CSP, nosniff, no referrer, `no-store` on `/api`. `/docs` only
   with `--dev`.
 
-The UI is either the ES module `MomentumModule` or the iframe page at `/#token={token}`.
+The UI is the iframe page at `/#token={token}`.
 `initialView` can be `today`, `progress`, `habits`, `history`, `settings` or `habit:<id>`.
 
 The CLI doesn't go through the API: it opens the same SQLite file (WAL mode, busy timeout), so it

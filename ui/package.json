@@ -3,22 +3,12 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Momentum UI: a standalone app (dist/) and a hub module (dist-module/).",
-  "main": "dist-module/momentum-ui.js",
-  "types": "src/module.tsx",
-  "exports": {
-    ".": "./dist-module/momentum-ui.js",
-    "./style.css": "./dist-module/momentum-ui.css"
-  },
+  "description": "Momentum UI: the app (dist/) and the phone web app (dist-phone/).",
   "scripts": {
     "dev": "vite",
-    "build": "tsc --noEmit && vite build && vite build --mode module && vite build --mode phone",
+    "build": "tsc --noEmit && vite build && vite build --mode phone",
     "typecheck": "tsc --noEmit",
     "test": "node --test phone/outbox.test.mjs"
-  },
-  "peerDependencies": {
-    "react": "^19.0.0",
-    "react-dom": "^19.0.0"
   },
   "devDependencies": {
     "@types/react": "^19.0.0",
