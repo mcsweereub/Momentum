@@ -3,8 +3,16 @@ import { defineConfig } from "vite";
 
 // `vite build`               -> dist/         the standalone app (served by the Python API)
 // `vite build --mode module` -> dist-module/  a library the hub imports (React left to the hub)
+//
+// `vite build --mode phone`  -> dist-phone/   the phone web app (phone/, served by `momentum-phone`)
 export default defineConfig(({ mode }) =>
-  mode === "module"
+  mode === "phone"
+    ? {
+        root: "phone",
+        plugins: [react()],
+        build: { outDir: "../dist-phone", emptyOutDir: true },
+      }
+    : mode === "module"
     ? {
         plugins: [react()],
         build: {

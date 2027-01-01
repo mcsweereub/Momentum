@@ -11,7 +11,14 @@ function qs(q?: Query): string {
   return s ? `?${s}` : "";
 }
 
-export function createApi(base: string, token?: string) {
+/** The server answered with an error. Anything else thrown by a call means it never answered. */
+export class ApiError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+  }
+}
+
+export function createApi(base: string, token?: string, timeoutMs?: number) {
   const headers: Record<string, string> = token ? { "X-Hub-Token": token } : {};
 
   async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
@@ -19,6 +26,7 @@ export function createApi(base: string, token?: string) {
       method,
       headers: body === undefined ? headers : { ...headers, "Content-Type": "application/json" },
       body: body === undefined ? undefined : JSON.stringify(body),
+      signal: timeoutMs ? AbortSignal.timeout(timeoutMs) : undefined,
     });
     if (!r.ok) {
       let msg = (await r.text()).slice(0, 400);
@@ -29,7 +37,7 @@ export function createApi(base: string, token?: string) {
       } catch {
         /* not JSON */
       }
-      throw new Error(msg || `${r.status}`);
+      throw new ApiError(msg || `${r.status}`, r.status);
     }
     return r.json() as Promise<T>;
   }
@@ -48,7 +56,7 @@ export function createApi(base: string, token?: string) {
     stats: (id: number, date_from: string, date_to?: string) => get<HabitStats>(`/api/habits/${id}/stats`, { date_from, date_to }),
 
     today: (day?: string) => get<TodayData>("/api/today", { day }),
-    log: (habit_id: number, value: number | null, opts: { date?: string; note?: string; mode?: "add" | "set"; tags?: string[] } = {}) =>
+    log: (habit_id: number, value: number | null, opts: { date?: string; note?: string; mode?: "add" | "set"; tags?: string[]; client_id?: string } = {}) =>
       call<{ entry: Entry | null; day_value: number | null; card: Card }>("POST", "/api/entries", { habit_id, value, ...opts }),
     entries: (q: Query) => get<{ entries: EntryRow[]; total: number }>("/api/entries", q),
     updateEntry: (id: number, body: { value?: number; note?: string; date?: string }) => call<{ entry: Entry }>("PATCH", `/api/entries/${id}`, body),
@@ -56,14 +64,14 @@ export function createApi(base: string, token?: string) {
 
     progress: (date_from: string, date_to?: string) => get<ProgressData>("/api/progress", { date_from, date_to }),
 
-    quick: (text: string, opts: { date?: string; dry_run?: boolean; tags?: string[] } = {}) => call<QuickResult>("POST", "/api/quick", { text, ...opts }),
+    quick: (text: string, opts: { date?: string; dry_run?: boolean; tags?: string[]; client_id?: string } = {}) => call<QuickResult>("POST", "/api/quick", { text, ...opts }),
     tags: () => get<{ tags: { tag: string; n: number }[] }>("/api/tags"),
 
     routines: (day?: string) => get<{ routines: Routine[] }>("/api/routines", { day }),
     createRoutine: (r: Omit<Routine, "id" | "done">) => call<{ routine: Routine }>("POST", "/api/routines", r),
     updateRoutine: (id: number, r: Omit<Routine, "id" | "done">) => call<{ routine: Routine }>("PUT", `/api/routines/${id}`, r),
     deleteRoutine: (id: number) => call<{ ok: boolean }>("DELETE", `/api/routines/${id}`),
-    logRoutine: (id: number, date?: string) => call<{ logged: { habit: string }[] }>("POST", `/api/routines/${id}/log`, { date }),
+    logRoutine: (id: number, date?: string, client_id?: string) => call<{ logged: { habit: string }[] }>("POST", `/api/routines/${id}/log`, { date, client_id }),
 
     breaks: () => get<{ breaks: Break[] }>("/api/breaks"),
     addBreak: (b: Omit<Break, "id" | "demo" | "words">) => call<{ break: Break }>("POST", "/api/breaks", b),

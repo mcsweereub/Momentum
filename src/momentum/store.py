@@ -77,6 +77,10 @@ CREATE TABLE IF NOT EXISTS routines (          -- several habits logged in one g
   sort INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS client_ops (        -- ids of writes already done, so a resend from the phone isn't logged twice
+  id TEXT PRIMARY KEY,
+  created_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS settings (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
