@@ -18,6 +18,8 @@ install-skill`). It writes to the same database as the app, which picks the chan
     momentum insights [--days 90]                patterns between habits
     momentum export [--out FILE] | import FILE [--habit H]
     momentum install-skill                       teach Claude Code to use this
+    momentum workout "bench press: 60x8 60x8" "run: 5km 27:30" | training | exercise NAME | delete-sets ID...
+    momentum eat porridge=2 "wrap: 520kcal 35p" | food | foods | save-food | delete-food ID... | targets
 
 Several items in one `log` (or `batch`) are all-or-nothing: if any can't be logged, none are.
 Exit code 2 = something couldn't be done (the message says why, with the candidates).
@@ -32,7 +34,7 @@ from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
-from . import analytics, settings, transfer
+from . import analytics, cli_fitness, settings, transfer
 from . import dates as D
 from . import habits as H
 from .store import Store
@@ -114,7 +116,7 @@ def describe_result(r: dict[str, Any], today: date) -> str:
     eid = f" [entry {r['entry']['id']}]" if r.get("entry") else ""
     if H.is_avoid(h):
         flag, streak = "", ""
-    derived = "".join(f"\n  -> {d['habit']} worked out as {H.fmt_duration(d['value'])} on {_day_words(d['date'], today)}"
+    derived = "".join(f"\n  -> {d['habit']} worked out as {d['words']} on {_day_words(d['date'], today)}"
                       for d in r.get("derived") or [])
     return f"{what} -> {progress}{flag}{streak}.{eid}{derived}"
 
@@ -184,7 +186,7 @@ def _habit_line(c: dict[str, Any]) -> str:
     if h.get("caveat"):
         extras.append(f"caveat: {h['caveat']}")
     if h.get("derive"):
-        extras.append("worked out from bedtime + wake-up (log those; a value logged by hand wins)")
+        extras.append(cli_fitness.link_words(h["derive"]))
     if h["aliases"]:
         extras.append("aliases: " + ", ".join(h["aliases"]))
     if h["category"]:
@@ -224,8 +226,13 @@ def say_example(h: dict[str, Any]) -> str:
     key = h["name"].lower()
     if H.is_avoid(h):
         return f"{q(key)} (a slip)"
-    if h.get("derive"):
+    link = (h.get("derive") or {}).get("type")
+    if link == "sleep":
         return f"from bedtime + wake-up (or {q(key + '=7h30')})"
+    if link == "food":
+        return "what you ate"
+    if link in ("workout", "cardio"):
+        return "your workout"
     if h["kind"] == "time":
         t = h.get("target")
         example = "=" + (H.fmt_clock(t) if t is not None else ("07:00" if "wake" in key or "up" in key.split() else "22:00"))
@@ -381,7 +388,10 @@ def cmd_delete(args: argparse.Namespace) -> int:
 
 def cmd_undo(args: argparse.Namespace) -> int:
     store = _store(args)
-    e = store.one("SELECT * FROM entries WHERE source = ? ORDER BY id DESC LIMIT 1", (args.source,))
+    if args.food or args.workout:
+        return cli_fitness.cmd_undo(args)
+    # not the totals filled in from the food or workout logs: those go with --food / --workout
+    e = store.one("SELECT * FROM entries WHERE source = ? AND auto = 0 ORDER BY id DESC LIMIT 1", (args.source,))
     if not e:
         raise CliError(f"nothing logged from {args.source} to undo")
     words = _entry_words(store, e)
@@ -449,6 +459,8 @@ def _habit_values(args: argparse.Namespace, kind_hint: str | None, goal_hint: st
 
 
 def _derive_values(store: Store, args: argparse.Namespace, values: dict[str, Any]) -> None:
+    if args.link:
+        values["derive"] = cli_fitness.parse_link(store, args.link)
     if args.derive_from:
         parts = [x.strip() for x in args.derive_from.split(",")]
         if len(parts) != 2:
@@ -584,7 +596,8 @@ def cmd_insights(args: argparse.Namespace) -> int:
 
 
 def cmd_export(args: argparse.Namespace) -> int:
-    text = transfer.export_csv(_store(args))
+    store = _store(args)
+    text = transfer.export_csv(store) if args.what == "habits" else transfer.export_log(store, args.what)
     if args.out:
         Path(args.out).write_text(text, encoding="utf-8")
         print(f"Wrote {text.count(chr(10)) - 1} entries to {args.out}")
@@ -671,7 +684,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("ids", nargs="+", type=int)
     p.set_defaults(fn=cmd_delete)
 
-    p = sub.add_parser("undo", parents=[common], help="delete the last entry logged from this source")
+    p = sub.add_parser("undo", parents=[common], help="delete the last thing logged from this source")
+    g = p.add_mutually_exclusive_group()
+    g.add_argument("--food", action="store_true", help="the last `eat` instead of the last habit entry")
+    g.add_argument("--workout", action="store_true", help="the last `workout`")
     p.set_defaults(fn=cmd_undo)
 
     for name, fn in (("add-habit", cmd_add_habit), ("edit-habit", cmd_edit_habit)):
@@ -697,6 +713,8 @@ def build_parser() -> argparse.ArgumentParser:
         p.add_argument("--caveat", help="what doesn't count against the goal, in words (\"10 min to message a friend is fine\")")
         p.add_argument("--no-caveat", action="store_true")
         p.add_argument("--derive-from", metavar="BEDTIME,WAKEUP", help="duration habits: work it out from these two time habits")
+        p.add_argument("--from", dest="link", metavar="LOG",
+                       help="fill it from a log: food:kcal|protein|carbs|fat|fibre, workout, cardio:km[:exercise], cardio:min[:exercise]")
         p.add_argument("--no-derive", action="store_true")
         p.add_argument("--partial", help="a looser second threshold that counts as partly met (bed by 00:30; under 2500 kcal)")
         p.add_argument("--partial-label", help="what partly met means, e.g. \"under maintenance\" or \"within 30 min\"")
@@ -744,7 +762,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--days", type=int, default=90)
     p.set_defaults(fn=cmd_insights)
 
+    cli_fitness.add_parsers(sub, common)
+
     p = sub.add_parser("export", parents=[common], help="all entries as CSV")
+    p.add_argument("--what", choices=["habits", "training", "food"], default="habits", help="which log (default: habit entries)")
     p.add_argument("--out", help="file to write (default: print)")
     p.set_defaults(fn=cmd_export)
 

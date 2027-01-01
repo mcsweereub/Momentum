@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 import type { Break, Card, Entry, EntryRow, Habit, HabitInput, HabitStats, ImportResult, Insight, ProgressData, QuickResult, Review, Routine, Settings, Status, Template, TodayData } from "./types";
+import type { ExerciseHistory, FoodDay, FoodInput, FoodTrend, Meal, TrainingData } from "./types";
 
 type Query = Record<string, string | number | boolean | null | undefined>;
 
@@ -71,13 +72,25 @@ export function createApi(base: string, token?: string) {
 
     review: (week?: string) => get<Review>("/api/review", { week }),
     insights: (date_from: string) => get<{ insights: Insight[]; factors: number; outcomes: number }>("/api/insights", { date_from }),
-    exportCsv: async () => {
-      const r = await fetch(base + "/api/export.csv", { headers });
+    exportCsv: async (what: "habits" | "training" | "food" = "habits") => {
+      const r = await fetch(`${base}/api/export.csv?what=${what}`, { headers });
       if (!r.ok) throw new Error(`${r.status}`);
       return r.text();
     },
     importCsv: (body: { csv: string; habit?: string; date_col?: string; value_col?: string; mode?: "add" | "set"; dry_run?: boolean }) =>
       call<ImportResult>("POST", "/api/import", body),
+
+    training: (date_from: string) => get<TrainingData>("/api/training", { date_from }),
+    logWorkout: (items: { exercise: string; sets: string }[], opts: { date?: string; new?: boolean } = {}) =>
+      call<{ logged: { exercise: string; words: string; records: string[] }[] }>("POST", "/api/training", { items, ...opts }),
+    deleteSet: (id: number) => call<{ ok: boolean }>("DELETE", `/api/training/${id}`),
+    exercise: (id: number) => get<ExerciseHistory>(`/api/exercises/${id}`),
+    food: (on: string) => get<FoodDay>("/api/food", { on }),
+    foodTrend: (date_from: string) => get<FoodTrend>("/api/food/trend", { date_from }),
+    eat: (items: FoodInput[], opts: { date?: string; meal?: Meal; save?: boolean } = {}) => call<{ date: string }>("POST", "/api/food", { items, ...opts }),
+    deleteEaten: (id: number) => call<{ ok: boolean }>("DELETE", `/api/food/${id}`),
+    forgetFood: (id: number) => call<{ ok: boolean }>("DELETE", `/api/foods/${id}`),
+    setTargets: (t: Record<string, number>) => call<{ habits: Habit[] }>("PUT", "/api/food-targets", t),
 
     loadDemo: () => call<{ habits: number; entries: number }>("POST", "/api/demo"),
     clearDemo: () => call<{ habits_removed: number }>("DELETE", "/api/demo"),

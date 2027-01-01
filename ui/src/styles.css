@@ -445,3 +445,11 @@
 .mom .mom-caveat { font-style: italic; }
 .mom .mom-block { display: grid; gap: 4px; margin: 10px 0; }
 .mom .mom-previous > summary { cursor: pointer; list-style: revert; }
+
+/* training and food */
+.mom .mom-log-day { display: grid; gap: 2px; padding: 8px 0; border-bottom: 1px solid var(--mom-line); }
+.mom .mom-log-day:last-child { border-bottom: none; }
+.mom .mom-log-line { align-items: center; min-height: 28px; }
+.mom .mom-macro-inputs { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 12px; }
+.mom .mom-stat .mom-meter { width: 100%; }
+@media (max-width: 760px) { .mom .mom-form-grid > .mom-span-2 { grid-column: 1 / -1; } }

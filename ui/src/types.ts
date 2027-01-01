@@ -7,6 +7,16 @@ export type Period = "day" | "week" | "month";
 export type Source = "app" | "claude" | "cli" | "import" | "demo";
 export type State = "met" | "partial" | "missed" | "pending" | "rest" | "away" | "none" | "before";
 
+export type FoodField = "kcal" | "protein" | "carbs" | "fat" | "fibre";
+export type Meal = "" | "breakfast" | "lunch" | "dinner" | "snack";
+
+/** Where a habit's values come from, when they aren't logged directly. */
+export type Derive =
+  | { type: "sleep"; bed: number; wake: number }
+  | { type: "food"; field: FoodField }
+  | { type: "workout" }
+  | { type: "cardio"; field: "km" | "min"; exercise: number | null };
+
 export interface Habit {
   id: number;
   name: string;
@@ -19,7 +29,7 @@ export interface Habit {
   partial: number | null;
   partial_label: string;
   caveat: string;
-  derive: { type: "sleep"; bed: number; wake: number } | null;
+  derive: Derive | null;
   period: Period;
   days: number;
   scale_max: number;
@@ -236,3 +246,90 @@ export interface Template extends HabitInput {
   name: string;
   kind: Kind;
 }
+
+export interface Exercise {
+  id: number;
+  name: string;
+  kind: "strength" | "cardio";
+  muscle: string;
+  aliases: string[];
+}
+
+export interface SetRow {
+  id: number;
+  date: string;
+  reps: number | null;
+  weight: number | null;
+  distance: number | null;
+  minutes: number | null;
+  heart_rate: number | null;
+  note: string;
+  source: Source;
+}
+
+/** One exercise on one day: strength has sets/reps/volume, cardio distance/minutes/pace. */
+export interface ExerciseDay {
+  words: string;
+  rows: SetRow[];
+  sets?: number;
+  reps?: number;
+  volume?: number;
+  weight?: number | null;
+  e1rm?: number | null;
+  distance?: number | null;
+  minutes?: number | null;
+  pace?: number | null;
+}
+
+export type Bests = Partial<Record<"weight" | "e1rm" | "reps" | "distance" | "minutes" | "pace", number>>;
+
+export interface TrainingData {
+  range: { from: string; to: string };
+  weeks: { start: string; label: string; days: number; sets: number; volume: number; cardio_km: number; cardio_min: number }[];
+  days: { date: string; exercises: (ExerciseDay & { exercise: string; exercise_id: number; kind: Exercise["kind"] })[] }[];
+  exercises: (Exercise & { last: string | null; sessions: number; bests: Bests })[];
+  catalogue: string[];
+}
+
+export interface ExerciseHistory {
+  exercise: Exercise;
+  bests: Bests;
+  days: (ExerciseDay & { date: string })[];
+}
+
+export type Macros = Record<FoodField, number | null>;
+
+export interface Food extends Macros {
+  id: number;
+  name: string;
+  serving: string;
+  kcal: number;
+}
+
+export interface Eaten extends Macros {
+  id: number;
+  date: string;
+  meal: Meal;
+  name: string;
+  servings: number;
+  estimated: number;
+  source: Source;
+}
+
+export type FoodTotals = Macros & { items: number; missing: Partial<Record<FoodField, number>> };
+
+export interface FoodDay {
+  date: string;
+  items: Eaten[];
+  totals: FoodTotals;
+  targets: Partial<Record<FoodField, Card>>;
+  foods: Food[];
+}
+
+export interface FoodTrend {
+  days: (FoodTotals & { date: string })[];
+  average: Macros;
+  logged_days: number;
+}
+
+export type FoodInput = { name: string; servings?: number } & Partial<Record<FoodField, number>>;

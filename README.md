@@ -21,6 +21,12 @@ Claude Code what you did, and Momentum shows your streaks and how consistent you
   nor against: streaks survive, and weekly targets shrink to the days you were around.
 - **End-of-week review instead of reminders**: on the week's last day (and the first days of the next)
   Today lists the due days with nothing logged; Claude asks about them when you next log.
+- **Training**: log strength sets (kg x reps) and cardio (distance, time, heart rate); weekly volume and
+  distance, personal bests, an estimated one-rep max and pace over time.
+- **Food**: calories and macros, by meal, with saved foods. Dictate what you ate and Claude fills in the
+  numbers, marked as estimates when you didn't give them. Daily targets are ordinary habits.
+- **Habits that fill themselves**: Calories, Protein, Running, Exercise and so on can take their values
+  from the food and workout logs, so they get the same streaks and charts as everything else.
 - **Sleep worked out** from your bedtime and wake-up time; **routines** that log several habits at once;
   **typed logging** on Today ("3 water, gym, bed 23:40"); **tags** on entries (travel, ill).
 - **Insights**: patterns between habits and tags ("on days you exercise, mood averages 7.4 vs 6.1"),
@@ -41,10 +47,13 @@ src/momentum/
   dates.py        periods (day/week/month), week start, and day words ("yesterday", "last monday")
   analytics.py    evaluate(): day values + a state per period -> streaks, consistency, rolling trend;
                   card (Today), habit_stats (a habit's page), progress (all habits)
+  training.py     exercises, sets and cardio; the notation; bests and history
+  food.py         the food log, saved foods, macro targets
   templates.py    ready-made habits (with aliases for dictation)
   demo.py         five months of labelled demo data, logged through habits.log
   cli.py          `momentum`: log / batch / habits / today / summary / entries / undo / delete /
                   add-habit / edit-habit / templates / install-skill
+  cli_fitness.py  `momentum`: workout / training / exercise / eat / food / save-food / targets
   skill.md        the Claude Code skill `momentum install-skill` writes to ~/.claude/skills/momentum
   api/app.py      FastAPI; api/serve.py = `momentum-api --port N` (what the hub starts)
   desktop.py      `momentum-gui`: API on a free port + token, native pywebview window
@@ -110,6 +119,27 @@ uv run momentum templates                        # ready-made habits
 Dates: `today` (default), `yesterday`, a weekday (`monday` = the most recent one), `last monday`,
 `3 days ago`, `2026-12-01` or `1/12` (day/month). Durations: `45`, `45m`, `1h30`, `1.5h`, `1:30`.
 Units after a number are ignored (`5km`, `10,000 steps`).
+
+## Workouts and food
+
+```powershell
+uv run momentum workout "bench press: 60x8 60x8 62.5x6" "run: 5km 27:30 150bpm"
+uv run momentum training; uv run momentum exercise "bench press"
+uv run momentum targets --kcal 2200 --protein 140
+uv run momentum eat --meal lunch "chicken wrap: 520kcal 35p 50c 18f" --save
+uv run momentum food --days 7; uv run momentum undo --food
+uv run momentum edit-habit exercise --from workout
+uv run momentum edit-habit running --from cardio:km:run
+```
+
+- Sets: `60x8` is kg x reps, `100x5x3` kg x reps x sets, `3x8@60` sets x reps at kg, reps alone is
+  bodyweight. Cardio time `27:30` is minutes:seconds. Pounds and miles are converted.
+- The estimated one-rep max is Epley's formula, `kg x (1 + reps / 30)`, only for sets of 1 to 10 reps.
+  It is a guide, not a measurement.
+- Calories are worked out as 4/4/9 kcal per gram only when you give protein, carbs and fat but no calories.
+- A linked habit with a value logged by hand on a day keeps it, and `eat` / `workout` say so. A day with
+  no food logged is "no data" for a food habit, not a day under your calorie limit.
+- The habit CSV export leaves filled-in values out; use `export --what training` or `--what food`.
 
 ## How progress is worked out
 

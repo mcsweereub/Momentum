@@ -35,6 +35,24 @@ def export_csv(store: Store) -> str:
     return buf.getvalue()
 
 
+LOG_EXPORTS = {
+    "training": "SELECT t.date, e.name AS exercise, e.kind, t.reps, t.weight AS weight_kg, t.distance AS distance_km, t.minutes,"
+                " t.heart_rate, t.note, t.source FROM training t JOIN exercises e ON e.id = t.exercise_id ORDER BY t.date, t.id",
+    "food": "SELECT date, meal, name, servings, kcal, protein, carbs, fat, fibre, estimated, note, source FROM food_log"
+            " ORDER BY date, id",
+}
+
+
+def export_log(store: Store, what: str) -> str:
+    """The workout or food log as CSV (the habit export doesn't hold them)."""
+    rows = store.q(LOG_EXPORTS[what])
+    buf = io.StringIO()
+    w = csv.writer(buf, lineterminator="\n")
+    w.writerow([c[0] for c in store.db.execute(LOG_EXPORTS[what] + " LIMIT 0").description])
+    w.writerows(r.values() for r in rows)
+    return buf.getvalue()
+
+
 def _day(text: str) -> date:
     """'2026-12-01', '2026-12-01 07:30:00', '2026-12-01T07:30', '01/12/2026' (day first)."""
     s = text.strip()

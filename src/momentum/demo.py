@@ -7,6 +7,7 @@ import random
 from datetime import date, timedelta
 from typing import Any
 
+from . import food, training
 from . import habits as H
 from .store import Store
 from .templates import template
@@ -20,8 +21,8 @@ class DemoError(ValueError):
 
 def load(store: Store, *, today: date | None = None, seed: int = 7) -> dict[str, Any]:
     today = today or date.today()
-    if store.habits(include_archived=True):
-        raise DemoError("demo data can only be loaded when there are no habits yet")
+    if store.habits(include_archived=True) or store.one("SELECT 1 AS x FROM training UNION ALL SELECT 1 FROM food_log LIMIT 1"):
+        raise DemoError("demo data can only be loaded when nothing has been tracked yet")
     rng = random.Random(seed)
     start = today - timedelta(days=DAYS - 1)
     made: dict[str, dict[str, Any]] = {}
@@ -80,10 +81,57 @@ def load(store: Store, *, today: date | None = None, seed: int = 7) -> dict[str,
             if rng.random() < 0.85:
                 mood = rng.gauss(5.8 + 1.2 * f + (0.8 if exercised else 0), 1.2)
                 add("mood", min(10, max(1, round(mood))))
-    return {"habits": len(made), "entries": n}
+        _fitness(store, made, today)
+    return {"habits": len(store.habits()), "entries": n}
+
+
+def _fitness(store: Store, made: dict[str, dict[str, Any]], today: date) -> None:
+    """Eight weeks of lifting and running and three of meals, then link the habits to those logs
+    (days already logged by hand keep their value)."""
+    rng = random.Random(11)
+    plans = (
+        (0, [("Squat", 80, 2.5, 5), ("Bench press", 55, 1.25, 8), ("Barbell row", 50, 1.25, 8)]),
+        (2, [("Deadlift", 100, 2.5, 5), ("Overhead press", 35, 0.5, 8), ("Lat pulldown", 50, 1.25, 10)]),
+        (4, [("Squat", 75, 2.5, 8), ("Incline bench press", 45, 1.25, 8), ("Bicep curl", 25, 0.5, 10)]),
+    )
+    for back in range(55, 0, -1):
+        d = today - timedelta(days=back)
+        week = (55 - back) // 7
+        items = [{"exercise": name, "sets": f"{start + step * week}x{reps}x3"}
+                 for weekday, plan in plans if weekday == d.weekday() for name, start, step, reps in plan]
+        if d.weekday() in (1, 5) and rng.random() < 0.85:
+            km = round(rng.uniform(4, 6) + week * 0.2, 1)
+            pace = rng.uniform(5.7, 6.1) - week * 0.05
+            items.append({"exercise": "Run", "sets": f"{km}km {training.fmt_time(km * pace)} {rng.randint(142, 162)}bpm"})
+        if items and rng.random() < 0.93:
+            training.log_workout(store, items, day=d, source="demo", today=today, demo=True)
+    meals = {
+        "breakfast": [("Porridge with banana", 420, 15, 68, 9), ("Eggs on toast", 390, 24, 30, 19)],
+        "lunch": [("Chicken wrap", 540, 38, 52, 19), ("Lentil soup and bread", 480, 22, 70, 11)],
+        "dinner": [("Salmon, rice and greens", 720, 44, 70, 28), ("Pasta bolognese", 810, 42, 92, 29)],
+        "snack": [("Protein shake", 160, 30, 6, 2), ("Greek yoghurt", 150, 15, 9, 6), ("Chocolate", 230, 3, 25, 13)],
+    }
+    for back in range(21, 0, -1):
+        for meal, options in meals.items():
+            name, kcal, p, c, f = rng.choice(options)
+            if rng.random() < 0.94:
+                food.log_food(store, [{"name": name, "kcal": kcal, "protein": p, "carbs": c, "fat": f}], meal=meal,
+                              day=today - timedelta(days=back), source="demo", today=today, demo=True)
+    for name, kcal, p, c, f in (meals["breakfast"][0], meals["snack"][0], meals["lunch"][0]):
+        food.save_food(store, {"name": name, "kcal": kcal, "protein": p, "carbs": c, "fat": f, "serving": "1 portion"}, demo=True)
+    for key, link in (("exercise", {"type": "workout"}),
+                      ("run", {"type": "cardio", "field": "km", "exercise": training.find_exercise(store, "Run")["id"]})):
+        H.update_habit(store, made[key]["id"], {"derive": link})
+    food.set_targets(store, {"kcal": 2200, "protein": 130}, today=today - timedelta(days=21))
+    store.x("UPDATE habits SET demo = 1 WHERE name IN ('Calories', 'Protein')")
 
 
 def clear(store: Store) -> dict[str, Any]:
     removed = store.x("DELETE FROM habits WHERE demo = 1")
+    store.x("DELETE FROM training WHERE demo = 1")
+    store.x("DELETE FROM food_log WHERE demo = 1")
+    store.x("DELETE FROM foods WHERE demo = 1")
+    # an exercise made by the demo stays if the user has logged it since
+    store.x("DELETE FROM exercises WHERE demo = 1 AND id NOT IN (SELECT exercise_id FROM training)")
     store.x("DELETE FROM breaks WHERE demo = 1")
     return {"habits_removed": removed}

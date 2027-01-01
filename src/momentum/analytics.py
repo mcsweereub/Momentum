@@ -41,6 +41,11 @@ def summed(habit: dict[str, Any]) -> bool:
     return habit["kind"] == "check" or habit["aggregate"] == "sum"
 
 
+def blank_is_unknown(habit: dict[str, Any]) -> bool:
+    """A day with no food logged isn't a day with 0 kcal eaten: it's no data, not a met limit."""
+    return (habit.get("derive") or {}).get("type") == "food"
+
+
 @dataclass
 class Evaluation:
     habit: dict[str, Any]
@@ -166,7 +171,7 @@ def _period(habit: dict[str, Any], vals: list[tuple[str, float]], s: date, e: da
     agg = habit["aggregate"]
     value: float | None
     if not has:
-        value = 0.0 if summed(habit) else None
+        value = 0.0 if summed(habit) and not blank_is_unknown(habit) else None
     elif summed(habit):
         value = float(sum(v for _, v in vals))
     elif agg == "avg":
@@ -269,7 +274,7 @@ def progress_words(habit: dict[str, Any], p: dict[str, Any] | None) -> str:
         return f"{int(v or 0)} of {int(t)} {when}" if habit["goal"] == "at_least" else f"{int(v or 0)} (limit {int(t)}) {when}"
     if habit["kind"] == "time":
         return f"{fmt_value(habit, v)} {when}" if v is not None else f"not logged {when}"
-    shown = fmt_value(habit, v, unit=False) if v is not None else "no rating"
+    shown = fmt_value(habit, v, unit=False) if v is not None else ("nothing yet" if summed(habit) else "no rating")
     if habit["goal"] == "at_least":
         return f"{shown} of {fmt_value(habit, t)} {when}"
     return f"{shown} (limit {fmt_value(habit, t)}) {when}"
@@ -363,6 +368,7 @@ def habit_stats(store: Store, habit: dict[str, Any], date_from: date, date_to: d
     in_range = [v for d, v in ev.day_values.items() if fs <= d <= ts]
     elapsed_from = max(date_from, ev.start)
     n_days = (date_to - elapsed_from).days + 1 if elapsed_from <= date_to else 0
+    averaged_over = len(in_range) if blank_is_unknown(habit) else n_days  # unlogged days aren't 0 kcal
     total = sum(in_range) if summed(habit) else None
     best_day = max(((d, v) for d, v in ev.day_values.items() if fs <= d <= ts), key=lambda x: (x[1], x[0]), default=None)
     decided = [ev.periods[i]["value"] for i in idx if ev.periods[i]["state"] in DECIDED and ev.periods[i]["value"] is not None]
@@ -386,7 +392,7 @@ def habit_stats(store: Store, habit: dict[str, Any], date_from: date, date_to: d
         "current": card(store, habit, ev),
         "stats": {
             "total": total,
-            "per_day": (total / n_days if n_days else None) if total is not None else (combine({**habit, "aggregate": "avg"}, in_range) if in_range else None),
+            "per_day": (total / averaged_over if averaged_over else None) if total is not None else (combine({**habit, "aggregate": "avg"}, in_range) if in_range else None),
             "margin": ev.margin(fs, ts) if habit["goal"] != "between" else None,
             "margin_words": margin_words(habit, ev.margin(fs, ts)) if habit["goal"] != "between" else "",
             "per_period": (sum(decided) / len(decided)) if decided else None,
@@ -621,7 +627,7 @@ def gaps(store: Store, week_first: date, *, today: date | None = None) -> list[d
     last = week_first + timedelta(days=6)
     out = []
     for h in store.habits():
-        if is_avoid(h) or h.get("derive") or h["period"] == "month":
+        if is_avoid(h) or (h.get("derive") or {}).get("type") == "sleep" or h["period"] == "month":
             continue
         start = date.fromisoformat(h["start_date"])
         logged = {r["date"] for r in store.q("SELECT DISTINCT date FROM entries WHERE habit_id = ? AND date BETWEEN ? AND ?",
