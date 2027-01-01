@@ -17,6 +17,7 @@ install-skill`). It writes to the same database as the app, which picks the chan
     momentum routine add NAME --item floss --item water=1 | routines | routine delete NAME
     momentum insights [--days 90]                patterns between habits
     momentum export [--out FILE] | import FILE [--habit H]
+    momentum import-training FILE [--dry-run]    read back an `export --what training` CSV
     momentum install-skill                       teach Claude Code to use this
     momentum workout "bench press: 60x8 60x8" "run: 5km 27:30" | training | exercise NAME | delete-sets ID...
     momentum eat porridge=2 "wrap: 520kcal 35p" | food | foods | save-food | delete-food ID... | targets
@@ -617,6 +618,34 @@ def cmd_import(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_import_training(args: argparse.Namespace) -> int:
+    store = _store(args)
+    try:
+        text = Path(args.file).read_text(encoding="utf-8-sig")
+    except UnicodeDecodeError as e:
+        raise CliError(f"{args.file} isn't UTF-8 text: save it as 'CSV UTF-8', or write exports with `export --out FILE`") from e
+    except OSError as e:
+        raise CliError(f"can't read {args.file}: {e.strerror}") from e
+    res = transfer.import_training(store, text, dry_run=args.dry_run)
+    head = "Would import" if args.dry_run else "Imported"
+    span = f", {res['first']} to {res['last']}" if res["added"] else ""
+    lines = [f"{head} {res['added']} of {res['rows']} rows{span}."]
+    if res["already"]:
+        lines.append(f"  {res['already']} already in the log, skipped.")
+    if res["demo"]:
+        lines.append(f"  {res['demo']} demo rows skipped.")
+    if res["new_exercises"]:
+        lines.append(f"  New exercises: {', '.join(res['new_exercises'])}")
+    for h in res["habits"]:
+        verb = "would be filled" if args.dry_run else "filled"
+        kept = f", {h['kept']} kept as logged by hand" if h["kept"] else ""
+        lines.append(f"  -> {h['habit']}: {h['filled']} day(s) {verb}{kept}")
+    if args.dry_run:
+        lines += [f"  {p['date']} {p['exercise']}: {p['words']}" for p in res["preview"][:10]]
+    _out(args, res, "\n".join(lines))
+    return 0
+
+
 # -- the Claude Code skill ---------------------------------------------------------------------------
 def skill_text() -> str:
     root = settings.REPO_ROOT.as_posix()
@@ -778,6 +807,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--add", action="store_true", help="add to each day instead of replacing it")
     p.add_argument("--dry-run", action="store_true", help="show what would be imported")
     p.set_defaults(fn=cmd_import)
+
+    p = sub.add_parser("import-training", parents=[common], help="workouts and cardio from an `export --what training` CSV")
+    p.add_argument("file")
+    p.add_argument("--dry-run", action="store_true", help="show what would be imported")
+    p.set_defaults(fn=cmd_import_training)
 
     p = sub.add_parser("install-skill", parents=[common], help="install the Claude Code skill (~/.claude/skills/momentum)")
     p.add_argument("--dest", help="folder to write SKILL.md into")

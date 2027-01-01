@@ -3,6 +3,8 @@
 Export columns: date, habit, value, note, source, tags. Import takes the same columns, or any CSV
 with a date column and a value column for one habit you name (steps from a health app). Imported rows
 go through `habits.log_many`: all-or-nothing, the usual value rules, source "import".
+
+The workout log has its own export and `import_training`, which writes through `training.import_rows`.
 """
 
 from __future__ import annotations
@@ -14,6 +16,7 @@ from datetime import date, datetime
 from typing import Any
 
 from . import habits as H
+from . import training
 from .store import Store, decode_entry
 
 EXPORT_COLS = ["date", "habit", "value", "note", "source", "tags"]
@@ -51,6 +54,35 @@ def export_log(store: Store, what: str) -> str:
     w.writerow([c[0] for c in store.db.execute(LOG_EXPORTS[what] + " LIMIT 0").description])
     w.writerows(r.values() for r in rows)
     return buf.getvalue()
+
+
+TRAINING_COLS = ("date", "exercise", "kind", "reps", "weight_kg", "distance_km", "minutes", "heart_rate", "note", "source")
+MAX_TRAINING_ROWS = 100_000  # one row per set, so years of lifting pass MAX_ROWS
+
+
+def import_training(store: Store, text: str, *, dry_run: bool = False, today: date | None = None) -> dict[str, Any]:
+    """Read back what `export_log(store, "training")` wrote. Only that format: date and exercise must
+    be there, and an unknown column is refused rather than dropped (ignoring a `weight_lbs` would
+    turn every set into a bodyweight one)."""
+    reader = csv.reader(io.StringIO(text.lstrip("\ufeff")))
+    try:
+        header = [c.strip().lower() for c in next(reader, [])]
+        data = [(n, r) for n, r in enumerate(reader, start=2) if any(c.strip() for c in r)]
+    except csv.Error as e:
+        raise H.HabitError(f"not a readable CSV file: {e}") from e
+    if not {"date", "exercise"} <= set(header) or not set(header) <= set(TRAINING_COLS) or len(set(header)) != len(header):
+        raise H.HabitError("not a Momentum training export. Its columns are " + ", ".join(TRAINING_COLS)
+                           + f"; this file has {', '.join(header) or 'none'}. Other apps' exports aren't supported.")
+    if not data:
+        raise H.HabitError("the file has a header row but no rows of data")
+    if len(data) > MAX_TRAINING_ROWS:
+        raise H.HabitError(f"at most {MAX_TRAINING_ROWS:,} rows at a time")
+    shifted = [n for n, r in data if any(c.strip() for c in r[len(header):])]
+    if shifted:
+        raise H.HabitError(f"nothing was imported: row {shifted[0]} has more cells than there are columns"
+                           " (a comma in a note needs quotes around the note)")
+    return training.import_rows(store, [(n, dict(zip(header, r, strict=False))) for n, r in data],
+                                today=today, dry_run=dry_run)
 
 
 def _day(text: str) -> date:

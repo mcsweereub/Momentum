@@ -117,3 +117,22 @@ def test_install_skill(tmp_path, capsys):
     text = (tmp_path / "skill" / "SKILL.md").read_text(encoding="utf-8")
     assert text.startswith("---\nname: momentum") and "{{" not in text
     assert "momentum --source claude" in text
+
+
+def test_import_training(db, tmp_path, capsys):
+    run(db, "workout", "bench press: 60x8 60x8", capsys=capsys)
+    out_file = tmp_path / "log.csv"
+    run(db, "export", "--what", "training", "--out", str(out_file), capsys=capsys)
+    other = tmp_path / "other.sqlite3"
+    code, out, err = run(other, "import-training", str(out_file), "--dry-run", capsys=capsys)
+    assert code == 0, err
+    assert "Would import 2 of 2 rows" in out and "New exercises: Bench press" in out and "60 kg x 8" in out
+    code, out, _ = run(other, "import-training", str(out_file), capsys=capsys)
+    assert code == 0 and "Imported 2 of 2 rows" in out
+    code, out, _ = run(other, "import-training", str(out_file), capsys=capsys)
+    assert code == 0 and "Imported 0 of 2 rows." in out and "2 already in the log" in out
+    code, _, err = run(other, "import-training", str(tmp_path / "missing.csv"), capsys=capsys)
+    assert code == 2 and "can't read" in err
+    out_file.write_text("date,exercise\n", encoding="utf-16")
+    code, _, err = run(other, "import-training", str(out_file), capsys=capsys)
+    assert code == 2 and "UTF-8" in err

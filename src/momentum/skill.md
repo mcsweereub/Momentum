@@ -77,6 +77,15 @@ fine). Those days count neither for nor against: streaks survive. `M breaks` lis
 **Mistakes**: `M undo` removes the last entry you logged. `M entries --days 3` lists recent entries
 with ids, and `M delete 123 124` removes specific ones.
 
+**Importing past workouts**: `M import-training FILE --dry-run`, tell the user what it would add
+(rows, new exercises, habits it fills), then run it without `--dry-run` once they agree. It reads
+only Momentum's own format (what `M export --what training --out FILE` writes): `date, exercise,
+kind, reps, weight_kg, distance_km, minutes, heart_rate, note, source`, one row per set or cardio
+effort. It is all-or-nothing and skips rows already logged, so running it twice is safe. Exports
+from Strong, Hevy, Strava and other apps are refused: don't convert one into this format without
+asking the user, who needs to confirm what its columns and units mean. `M undo` does not take an
+import back.
+
 ## Showing the habit list
 
 When the user asks to see their habits ("show my habits", "what am I tracking?", "what can I log?",
