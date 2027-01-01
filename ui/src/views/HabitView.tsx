@@ -26,6 +26,10 @@ const axisValue = (h: Habit, d: { value: number | null; x?: number | null }) => 
 const stateFill = (h: Habit, st: State | null, color: string) => (st === "met" || h.goal === "none" ? color : st === "partial" ? tint(color) : MUTED);
 import { ErrorNote, PageHead, RangePicker, SourceBadge, rangeFrom, stateWord, type RangeKey } from "../ui";
 import { HabitForm } from "./HabitsView";
+import type { Derive } from "../types";
+
+const deriveWords = (d: Derive) =>
+  d.type === "sleep" ? "worked out from bedtime and wake-up" : d.type === "food" ? "filled from the food log" : "filled from the workout log";
 
 export function HabitView({ shell, habitId }: { shell: Shell; habitId: number }) {
   const api = useApi();
@@ -53,7 +57,7 @@ export function HabitView({ shell, habitId }: { shell: Shell; habitId: number })
             {h.name}
           </>
         }
-        sub={`${data.target_words} · ${data.current.progress_words}${h.category ? ` · ${h.category}` : ""}${h.caveat ? ` · caveat: ${h.caveat}` : ""}${h.derive ? " · worked out from bedtime and wake-up" : ""}`}
+        sub={`${data.target_words} · ${data.current.progress_words}${h.category ? ` · ${h.category}` : ""}${h.caveat ? ` · caveat: ${h.caveat}` : ""}${h.derive ? ` · ${deriveWords(h.derive)}` : ""}`}
       >
         <RangePicker value={range} onChange={setRange} />
         <button onClick={() => setEditing((e) => !e)}>{editing ? "Close" : "Edit"}</button>

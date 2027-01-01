@@ -666,14 +666,14 @@ def rederive_linked(store: Store, types: tuple[str, ...], ds: str, source: str =
     hand-logged value stands is reported too ({kept: True}), so nothing is silently left out."""
     out = []
     with store.transaction():
-        for h in store.habits():
+        for h in store.habits(include_archived=True):  # archived ones stay right for when they come back
             d = h.get("derive")
             if not d or d["type"] not in types:
                 continue
             r = rederive(store, h, ds, source)
             if r:
                 out.append(r)
-            elif _worked_out(store, d, ds) is not None:
+            elif not h["archived"] and _worked_out(store, d, ds) is not None:
                 v = day_value(store, h, ds)
                 out.append({"habit": h["name"], "habit_id": h["id"], "date": ds, "value": v, "words": fmt_value(h, v),
                             "kept": True})
@@ -711,6 +711,9 @@ def update_entry(store: Store, eid: int, *, value: float | None = None, note: st
     with store.transaction():
         store.x("UPDATE entries SET value = ?, note = ?, date = ?, auto = 0 WHERE id = ?",
                 (v, e["note"] if note is None else note.strip()[:500], ds, eid))
+        if habit.get("derive"):  # a hand value replaces the day it lands on; the day it left is filled again
+            store.x("DELETE FROM entries WHERE habit_id = ? AND date = ? AND auto = 1", (habit["id"], ds))
+            rederive(store, habit, e["date"])
         for day in {e["date"], ds}:
             _rederive_from(store, habit, day)
     return decode_entry(store.one("SELECT * FROM entries WHERE id = ?", (eid,)) or {})

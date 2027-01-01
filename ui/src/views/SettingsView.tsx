@@ -83,12 +83,12 @@ function ExportImport({ shell, onError }: { shell: Shell; onError: (e: string | 
   const [preview, setPreview] = useState<ImportResult | null>(null);
   const [done, setDone] = useState<string | null>(null);
 
-  const download = () =>
-    api.exportCsv().then((text) => {
+  const download = (what: "habits" | "training" | "food") =>
+    api.exportCsv(what).then((text) => {
       const url = URL.createObjectURL(new Blob([text], { type: "text/csv" }));
       const a = document.createElement("a");
       a.href = url;
-      a.download = `momentum-${shell.today}.csv`;
+      a.download = `momentum-${what === "habits" ? "" : `${what}-`}${shell.today}.csv`;
       a.click();
       URL.revokeObjectURL(url);
     }, (e) => onError(e.message));
@@ -107,11 +107,13 @@ function ExportImport({ shell, onError }: { shell: Shell; onError: (e: string | 
     <section className="mom-card">
       <h2>Export and import</h2>
       <p className="mom-muted mom-small">
-        Export every entry as a CSV (date, habit, value, note, source, tags): a backup that opens anywhere. Import the same format, or a CSV from a
+        Export every habit entry as a CSV (date, habit, value, note, source, tags), and the workout and food logs as their own files. Import the same format, or a CSV from a
         phone or watch app with a date column and a value column for one habit (steps, weight, resting heart rate).
       </p>
       <div className="mom-row">
-        <button onClick={download}>Export CSV</button>
+        <button onClick={() => download("habits")}>Export CSV</button>
+        <button onClick={() => download("training")}>Export workouts</button>
+        <button onClick={() => download("food")}>Export food</button>
       </div>
       <div className="mom-form-grid mom-mt">
         <label>

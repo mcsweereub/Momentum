@@ -148,8 +148,13 @@ function HabitRow({ card, day, shell, onError }: { card: Card; day: string; shel
   const dv = card.day_value ?? 0;
   const pct = h.target ? Math.min(100, ((value ?? 0) / h.target) * 100) : value ? 100 : 0;
 
+  // filled from the food or workout log: logging happens there, not with a number here
+  const from = h.derive?.type === "food" ? "food" : h.derive?.type === "cardio" ? "training" : null;
+
   let control;
-  if (avoid) {
+  if (from) {
+    control = <button onClick={() => shell.go(from)}>{from === "food" ? "Log food" : "Log cardio"}</button>;
+  } else if (avoid) {
     const slipped = dv > 0;
     control = slipped ? (
       <button className="mom-check" disabled={busy} onClick={() => send(0, "set")} title="Take the slip back">
@@ -263,7 +268,7 @@ function HabitRow({ card, day, shell, onError }: { card: Card; day: string; shel
                 <span className="mom-muted mom-entry-note">
                   {e.note}
                   {e.tags?.length ? ` #${e.tags.join(" #")}` : ""}
-                  {e.auto ? " (worked out)" : ""}
+                  {e.auto ? " (filled in)" : ""}
                 </span>
                 <button className="mom-quiet mom-small" onClick={() => remove(e.id)} aria-label="Delete entry">
                   ✕

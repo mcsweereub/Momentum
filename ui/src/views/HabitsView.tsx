@@ -202,8 +202,11 @@ export function HabitForm({ initial, onSaved, onCancel, onDeleted }: { initial: 
   const [description, setDescription] = useState(initial.description ?? "");
   const [targetHi, setTargetHi] = useState(() => toText(initial.kind, initial.target_hi));
   const [caveat, setCaveat] = useState(initial.caveat ?? "");
-  const [deriveBed, setDeriveBed] = useState<number | "">(initial.derive?.bed ?? "");
-  const [deriveWake, setDeriveWake] = useState<number | "">(initial.derive?.wake ?? "");
+  const sleep = initial.derive?.type === "sleep" ? initial.derive : null;
+  const [deriveBed, setDeriveBed] = useState<number | "">(sleep?.bed ?? "");
+  const [deriveWake, setDeriveWake] = useState<number | "">(sleep?.wake ?? "");
+  // a link to the food or workout log is kept unless it's switched off here
+  const [link, setLink] = useState(initial.derive && initial.derive.type !== "sleep" ? initial.derive : null);
   const { data: others } = useLoad(() => api.habits(), []);
   const timeHabits = (others?.habits ?? []).map((c) => c.habit).filter((x) => x.kind === "time" && x.id !== initial.id);
   const [error, setError] = useState<string | null>(null);
@@ -233,7 +236,7 @@ export function HabitForm({ initial, onSaved, onCancel, onDeleted }: { initial: 
       target: goal === "none" ? null : targetValue,
       target_hi: between ? hiValue : null,
       caveat: goal === "none" ? "" : caveat.trim(),
-      derive: kind === "duration" && deriveBed !== "" && deriveWake !== "" ? { type: "sleep", bed: deriveBed, wake: deriveWake } : null,
+      derive: link ?? (kind === "duration" && deriveBed !== "" && deriveWake !== "" ? { type: "sleep", bed: deriveBed, wake: deriveWake } : null),
       partial: partialValue,
       partial_label: partialValue == null ? "" : partialLabel.trim(),
       period,
@@ -257,6 +260,16 @@ export function HabitForm({ initial, onSaved, onCancel, onDeleted }: { initial: 
         if (name.trim() && targetOk && partialOk && hiOk) save();
       }}
     >
+      {link && (
+        <div className="mom-row">
+          <span className="mom-muted mom-small">
+            Fills itself from the {link.type === "food" ? `food log (${link.field})` : "workout log"}.
+          </span>
+          <button type="button" className="mom-link mom-small" onClick={() => setLink(null)}>
+            Stop filling it in
+          </button>
+        </div>
+      )}
       <div className="mom-form-grid">
         <label>
           Name
@@ -394,7 +407,7 @@ export function HabitForm({ initial, onSaved, onCancel, onDeleted }: { initial: 
               </select>
             </label>
           )}
-          {kind === "duration" && (
+          {kind === "duration" && !link && (
             <label className="mom-span-2">
               Work it out from a bedtime and a wake-up (sleep)
               <span className="mom-inline">

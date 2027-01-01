@@ -90,6 +90,15 @@ export function timeAgo(isoStamp: string): string {
   return new Date(isoStamp).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
 }
 
+/** Cardio time or pace from minutes: 5:30, 1:05:00. Mirrors training.fmt_time. */
+export function fmtTime(minutes: number): string {
+  const s = Math.round(minutes * 60);
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const sec = String(s % 60).padStart(2, "0");
+  return h ? `${h}:${String(m).padStart(2, "0")}:${sec}` : `${m}:${sec}`;
+}
+
 export const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 /** How far a value beat (+) or missed (−) the target, in words. Mirrors habits.margin_words. */

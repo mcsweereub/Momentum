@@ -241,3 +241,24 @@ def test_cli(tmp_path, capsys):
     assert "Undone: " in run("undo", "--workout")[1]
     assert run("delete-food", "99")[0] == 2
     assert run("workout", "nonsense")[0] == 2
+
+
+def test_moving_a_hand_value_never_doubles_a_day(store):
+    food.set_targets(store, {"kcal": 2000}, today=YESTERDAY)
+    h = food.linked_habits(store)["kcal"]
+    eat(store, "lunch: 700kcal", day=YESTERDAY)
+    eat(store, "lunch: 900kcal")
+    H.log(store, h, 1500, mode="set", day=YESTERDAY, today=TODAY)
+    entry = store.one("SELECT id FROM entries WHERE auto = 0")["id"]
+    H.update_entry(store, entry, day=TODAY.isoformat(), today=TODAY)
+    assert (value(store, h, YESTERDAY), value(store, h)) == (700, 1500)
+
+
+def test_archived_linked_habits_and_averages(store):
+    food.set_targets(store, {"kcal": 2000}, today=TODAY - timedelta(days=9))
+    h = food.linked_habits(store)["kcal"]
+    H.update_habit(store, h["id"], {"archived": True})
+    eat(store, "lunch: 700kcal")
+    assert value(store, h) == 700
+    stats = analytics.habit_stats(store, h, TODAY - timedelta(days=9), TODAY, today=TODAY)
+    assert stats["stats"]["per_day"] == 700

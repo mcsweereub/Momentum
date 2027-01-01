@@ -368,6 +368,7 @@ def habit_stats(store: Store, habit: dict[str, Any], date_from: date, date_to: d
     in_range = [v for d, v in ev.day_values.items() if fs <= d <= ts]
     elapsed_from = max(date_from, ev.start)
     n_days = (date_to - elapsed_from).days + 1 if elapsed_from <= date_to else 0
+    averaged_over = len(in_range) if blank_is_unknown(habit) else n_days  # unlogged days aren't 0 kcal
     total = sum(in_range) if summed(habit) else None
     best_day = max(((d, v) for d, v in ev.day_values.items() if fs <= d <= ts), key=lambda x: (x[1], x[0]), default=None)
     decided = [ev.periods[i]["value"] for i in idx if ev.periods[i]["state"] in DECIDED and ev.periods[i]["value"] is not None]
@@ -391,7 +392,7 @@ def habit_stats(store: Store, habit: dict[str, Any], date_from: date, date_to: d
         "current": card(store, habit, ev),
         "stats": {
             "total": total,
-            "per_day": (total / n_days if n_days else None) if total is not None else (combine({**habit, "aggregate": "avg"}, in_range) if in_range else None),
+            "per_day": (total / averaged_over if averaged_over else None) if total is not None else (combine({**habit, "aggregate": "avg"}, in_range) if in_range else None),
             "margin": ev.margin(fs, ts) if habit["goal"] != "between" else None,
             "margin_words": margin_words(habit, ev.margin(fs, ts)) if habit["goal"] != "between" else "",
             "per_period": (sum(decided) / len(decided)) if decided else None,

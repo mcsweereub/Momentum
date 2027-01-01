@@ -10,9 +10,11 @@ import { InsightsView } from "./views/InsightsView";
 import { PlanView } from "./views/PlanView";
 import { ProgressView } from "./views/ProgressView";
 import { SettingsView } from "./views/SettingsView";
+import { FoodView } from "./views/FoodView";
 import { TodayView } from "./views/TodayView";
+import { TrainingView } from "./views/TrainingView";
 
-export type View = "today" | "progress" | "insights" | "habit" | "habits" | "plan" | "history" | "settings";
+export type View = "today" | "progress" | "insights" | "habit" | "habits" | "plan" | "history" | "settings" | "training" | "food";
 
 /** Shared across views. `version` bumps whenever data changes (here, or from the CLI / Claude
  *  Code, noticed by polling the backend's revision), so every view reloads the same numbers. */
@@ -31,6 +33,8 @@ const NAV: { view: View; label: string; section?: string }[] = [
   { view: "today", label: "Today", section: "Track" },
   { view: "progress", label: "Progress" },
   { view: "insights", label: "Insights" },
+  { view: "training", label: "Training", section: "Fitness" },
+  { view: "food", label: "Food" },
   { view: "habits", label: "Habits", section: "Manage" },
   { view: "plan", label: "Breaks & routines" },
   { view: "history", label: "History" },
@@ -180,11 +184,13 @@ export function App({ initialView }: { navigate?: (appId: string, path: string) 
             </button>
           </div>
         )}
-        {!status ? null : empty && view !== "habits" && view !== "settings" ? (
+        {!status ? null : empty && !["habits", "settings", "training", "food"].includes(view) ? (
           <Welcome onCreate={() => shell.go("habits")} onDemo={() => api.loadDemo().then(changed)} />
         ) : (
           <>
             {view === "today" && <TodayView shell={shell} />}
+            {view === "training" && <TrainingView shell={shell} />}
+            {view === "food" && <FoodView shell={shell} />}
             {view === "progress" && <ProgressView shell={shell} />}
             {view === "insights" && <InsightsView shell={shell} />}
             {view === "plan" && <PlanView shell={shell} />}
